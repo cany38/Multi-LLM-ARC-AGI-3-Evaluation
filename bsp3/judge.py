@@ -16,7 +16,7 @@ class Judge:
         *,
         prompts_dir: Path | str = "prompts",
         temperature: float = 0.0,
-        max_tokens: int = 512,
+        max_tokens: int = 2048,
     ) -> None:
         self._oracle = oracle
         self._prompts_dir = prompts_dir
@@ -36,7 +36,7 @@ class Judge:
             oracle,
             prompts_dir=prompts_dir,
             temperature=float(jcfg.get("temperature", 0.0)),
-            max_tokens=int(jcfg.get("max_tokens", 512)),
+            max_tokens=int(jcfg.get("max_tokens", 2048)),
         )
 
     def check_fact(
@@ -46,7 +46,7 @@ class Judge:
             "judge_fact",
             prompts_dir=self._prompts_dir,
             fact_json=json.dumps(fact, ensure_ascii=False),
-            trajectory_json=json.dumps(list(trajectory), ensure_ascii=False),
+            trajectory_json=json.dumps(list(trajectory), ensure_ascii=False, separators=(",", ":")),
         )
         verdict = self._oracle.choose(
             prompt,

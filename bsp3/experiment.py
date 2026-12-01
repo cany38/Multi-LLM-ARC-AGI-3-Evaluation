@@ -17,7 +17,6 @@ class ChainSpec:
     group: str
     description: str
     tasks: tuple[tuple[str, int], ...]
-    models: tuple[str, ...] = ()
 
 
 def load_chains_config(path: Path | str = DEFAULT_CHAINS_PATH) -> dict[str, Any]:
@@ -29,14 +28,11 @@ def _build_chain_spec(name: str, raw: dict[str, Any]) -> ChainSpec:
     tasks = tuple((str(item["game_id"]), int(item.get("level", 0))) for item in raw_tasks)
     if not tasks:
         raise ValueError(f"Chain {name!r} defines no tasks")
-    raw_models = raw.get("models") or [item["model"] for item in raw_tasks if "model" in item]
-    models = tuple(str(m).strip() for m in raw_models if str(m).strip())
     return ChainSpec(
         name=name,
         group=str(raw.get("group", "")),
         description=str(raw.get("description", "")),
         tasks=tasks,
-        models=models,
     )
 
 
@@ -76,32 +72,8 @@ def resolve_chains(
     return specs
 
 
-def _normalize_models(model_profile: str | Sequence[str] | None) -> tuple[str, ...]:
-    if model_profile is None:
-        return ()
-    if isinstance(model_profile, str):
-        return tuple(part.strip() for part in model_profile.split(",") if part.strip())
-    return tuple(str(part).strip() for part in model_profile if str(part).strip())
-
-
-def _resolve_step_models(
-    chain: ChainSpec,
-    model_profile: str | Sequence[str] | None,
-    defaults: dict[str, Any],
-) -> tuple[str, ...]:
-    explicit = _normalize_models(model_profile)
-    if explicit:
-        return explicit
-    if chain.models:
-        return chain.models
-    default_models = _normalize_models(defaults.get("models") or defaults.get("model_profile"))
-    return default_models or ("minimax",)
-
-
-def make_store_key(chain: str, model_profile: str | Sequence[str], seed: int) -> str:
-    models = _normalize_models(model_profile) or ("minimax",)
-    model_slug = "_".join(clean_slug(m) for m in models)
-    return f"{clean_slug(chain)}__{model_slug}__s{seed}"
+def make_store_key(chain: str, model_profile: str, seed: int) -> str:
+    return f"{clean_slug(chain)}__{clean_slug(model_profile)}__s{seed}"
 
 
 def _run_key(summary: dict[str, Any]) -> tuple[str, str, int, str, int, str, int]:
@@ -133,15 +105,14 @@ def _first_pending_followup(
     chain: ChainSpec,
     tasks: Sequence[tuple[str, int]],
     *,
-    step_models: Sequence[str],
+    model: str,
     seed: int,
     condition: str,
     done: set[tuple[str, str, int, str, int, str, int]],
 ) -> int | None:
     for idx in range(1, len(tasks)):
         game_id, level = tasks[idx]
-        step_model = step_models[min(idx, len(step_models) - 1)]
-        key = (chain.name, step_model, seed, condition, idx, game_id, level)
+        key = (chain.name, model, seed, condition, idx, game_id, level)
         if key not in done:
             return idx
     return None
@@ -185,7 +156,6 @@ def _run_single_task(
             extract_conditions=extract_conditions,
             store_chain=store_key,
             task_index=idx,
-            model_profile=model_profile,
         )
     except Exception as exc:
         if not continue_on_error:
@@ -209,7 +179,7 @@ def _run_single_task(
 def run_experiment(
     chains: Sequence[ChainSpec],
     *,
-    model_profile: str | Sequence[str] | None = None,
+    model_profile: str | None = None,
     knowledge_profile: str | None = None,
     judge_profile: str | None = None,
     conditions: Sequence[str] | None = None,
@@ -231,9 +201,7 @@ def run_experiment(
     conds = list(conditions or defaults.get("conditions", ("nothing", "trajectory", "notes", "ontology")))
     seed_list = [int(s) for s in (seeds if seeds is not None else defaults.get("seeds", [0]))]
 
-    initial_models = _normalize_models(model_profile) or _normalize_models(
-        defaults.get("models") or defaults.get("model_profile")
-    ) or ("minimax",)
+    model = model_profile or str(defaults["model_profile"])
 
     runner = None
     if not dry_run:
@@ -241,7 +209,7 @@ def run_experiment(
             runner_factory()
             if runner_factory is not None
             else Runner.from_config(
-                model_profile=initial_models[0],
+                model_profile=model,
                 knowledge_profile=knowledge_profile,
                 judge_profile=judge_profile,
                 offline=offline,
@@ -258,13 +226,11 @@ def run_experiment(
         tasks = chain.tasks[:max_tasks] if max_tasks else chain.tasks
         if not tasks:
             continue
-        step_models = _resolve_step_models(chain, model_profile, defaults)
         for seed in seed_list:
-            store_key = make_store_key(chain.name, step_models, seed)
+            store_key = make_store_key(chain.name, model, seed)
             first_game, first_level = tasks[0]
-            first_model = step_models[0]
             first_cond = "nothing" if "nothing" in conds else conds[0]
-            t1_key = (chain.name, first_model, seed, first_cond, 0, first_game, first_level)
+            t1_key = (chain.name, model, seed, first_cond, 0, first_game, first_level)
 
             skip_t1 = False
             if resume and t1_key in done:
@@ -275,7 +241,7 @@ def run_experiment(
                         _first_pending_followup(
                             chain,
                             tasks,
-                            step_models=step_models,
+                            model=model,
                             seed=seed,
                             condition=c,
                             done=done,
@@ -296,7 +262,7 @@ def run_experiment(
                         "level": first_level,
                         "condition": first_cond,
                         "seed": seed,
-                        "model_profile": first_model,
+                        "model_profile": model,
                         "store_chain": store_key,
                         "status": "skipped",
                     }
@@ -310,7 +276,7 @@ def run_experiment(
                         "level": first_level,
                         "condition": first_cond,
                         "seed": seed,
-                        "model_profile": first_model,
+                        "model_profile": model,
                         "store_chain": store_key,
                         "status": "planned",
                     }
@@ -332,7 +298,7 @@ def run_experiment(
                     extract_knowledge=False,
                     extract_conditions=conds if len(tasks) > 1 else (),
                     store_key=store_key,
-                    model_profile=first_model,
+                    model_profile=model,
                     continue_on_error=continue_on_error,
                 )
                 records.append(t1_row)
@@ -347,7 +313,7 @@ def run_experiment(
                     _first_pending_followup(
                         chain,
                         tasks,
-                        step_models=step_models,
+                        model=model,
                         seed=seed,
                         condition=condition,
                         done=done,
@@ -358,8 +324,7 @@ def run_experiment(
 
                 for idx in range(1, len(tasks)):
                     game_id, level = tasks[idx]
-                    step_model = step_models[min(idx, len(step_models) - 1)]
-                    key = (chain.name, step_model, seed, condition, idx, game_id, level)
+                    key = (chain.name, model, seed, condition, idx, game_id, level)
                     skip = resume and skip_t1 and (
                         key in done
                         if condition == "nothing"
@@ -374,7 +339,7 @@ def run_experiment(
                                 "level": level,
                                 "condition": condition,
                                 "seed": seed,
-                                "model_profile": step_model,
+                                "model_profile": model,
                                 "store_chain": store_key,
                                 "status": "skipped",
                             }
@@ -390,7 +355,7 @@ def run_experiment(
                                 "level": level,
                                 "condition": condition,
                                 "seed": seed,
-                                "model_profile": step_model,
+                                "model_profile": model,
                                 "store_chain": store_key,
                                 "status": "planned",
                             }
@@ -409,7 +374,7 @@ def run_experiment(
                         budget=budget,
                         extract_knowledge=idx < len(tasks) - 1,
                         store_key=store_key,
-                        model_profile=step_model,
+                        model_profile=model,
                         continue_on_error=continue_on_error,
                     )
                     records.append(row)

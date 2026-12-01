@@ -10,6 +10,15 @@ _NEIGHBORS_4 = ((-1, 0), (1, 0), (0, -1), (0, 1))
 _NEIGHBORS_8 = _NEIGHBORS_4 + ((-1, -1), (-1, 1), (1, -1), (1, 1))
 
 
+def without_centers(value: Any) -> Any:
+    """Copy of a state or diff without object centers; bbox already places each object."""
+    if isinstance(value, dict):
+        return {k: without_centers(v) for k, v in value.items() if k != "center"}
+    if isinstance(value, list):
+        return [without_centers(v) for v in value]
+    return value
+
+
 def _background_color(frame: np.ndarray) -> int:
     values, counts = np.unique(frame, return_counts=True)
     return int(values[int(np.argmax(counts))])

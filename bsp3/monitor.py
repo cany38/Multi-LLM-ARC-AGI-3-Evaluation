@@ -14,7 +14,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 import webbrowser
 
-from bsp3.config import ROOT_DIR, load_models_config, resolve_path
+from bsp3.config import ROOT_DIR, load_experiment_config, load_models_config, resolve_path
+from bsp3.experiment import load_chains_config
 
 # ARC-AGI-3 16-color palette (indexes 0..15 from arc_agi.rendering.COLOR_MAP).
 PALETTE = [
@@ -126,6 +127,32 @@ def list_runs(runs_dir: Path | str, limit: int = 50) -> list[dict[str, Any]]:
     return runs
 
 
+def chain_results(runs_dir: Path | str, store_chain: str) -> list[dict[str, Any]]:
+    """One cell per level and condition for the runs of one chain, model and seed."""
+    base = resolve_path(runs_dir)
+    if not base.exists():
+        return []
+    cells: dict[tuple[Any, Any], dict[str, Any]] = {}
+    # Folder names start with a timestamp, so a rerun overwrites the older cell.
+    for run_path in sorted(p for p in base.iterdir() if p.is_dir()):
+        live = _read_json(run_path / "live.json") or {}
+        summary = _read_json(run_path / "summary.json") or {}
+        info = {**live, **summary}
+        if info.get("store_chain") != store_chain:
+            continue
+        status = live.get("status") or "finished"
+        if "won" in summary and status not in ("error", "stopped"):
+            status = "won" if summary["won"] else "lost"
+        cells[(info.get("level"), info.get("condition"))] = {
+            "level": info.get("level"),
+            "condition": info.get("condition"),
+            "status": status,
+            "actions": summary.get("actions_taken", live.get("step")),
+            "calls": info.get("model_calls"),
+        }
+    return list(cells.values())
+
+
 def read_monitor_state(runs_dir: Path | str, run_id: str | None = None) -> dict[str, Any]:
     """Return recent run metadata plus the active run's live board and event log."""
     base = resolve_path(runs_dir)
@@ -214,11 +241,6 @@ INDEX_HTML = f"""<!doctype html>
   .controls .row {{ display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }}
   .controls label {{ display: flex; gap: 6px; align-items: center; }}
   .controls input[type="number"] {{ width: 72px; }}
-  .step {{ display: flex; gap: 8px; align-items: center; }}
-  .step .idx {{ width: 18px; }}
-  .step .s-level-label {{ width: 28px; }}
-  .step .s-level {{ width: 64px; }}
-  .step .s-remove {{ padding: 4px 9px; }}
   #start-btn {{ background: #4ade80; border-color: #4ade80; color: #ffffff; }}
   #stop-btn {{ background: #f87171; border-color: #f87171; color: #ffffff; }}
   button:disabled {{ opacity: 0.45; cursor: not-allowed; }}
@@ -247,9 +269,19 @@ INDEX_HTML = f"""<!doctype html>
     min-height: 0;
     display: grid;
     grid-template-columns: minmax(340px, 560px) 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
     gap: 12px;
     padding: 12px;
   }}
+  .results {{ grid-column: 1 / -1; }}
+  .results .table-wrap {{ max-height: 32vh; overflow: auto; }}
+  .results table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+  .results th, .results td {{ border-top: 1px solid var(--border); padding: 6px 12px; text-align: left; vertical-align: top; }}
+  .results .won {{ color: #4ade80; font-weight: 600; }}
+  .results .lost {{ color: #f87171; font-weight: 600; }}
+  .results .running {{ color: #fbbf24; }}
+  .results .error, .results .stopped {{ color: #fb923c; }}
+  .results .sub {{ color: var(--muted); font-size: 12px; }}
   @media (max-width: 900px) {{
     body {{ height: auto; }}
     main {{ grid-template-columns: 1fr; }}
@@ -340,10 +372,11 @@ INDEX_HTML = f"""<!doctype html>
 <div class="controls">
   <div class="row">
     <strong>Chain</strong>
+    <label>Model <select id="c-model"></select></label>
     <label>Game <select id="c-game"></select></label>
-    <label>Level <input id="c-level" type="number" min="0" value="0"></label>
-    <div id="steps"></div>
-    <button id="add-step" type="button">+ Step</button>
+    <label>Start level <input id="c-level" type="number" min="0" value="0"></label>
+    <label>Levels <input id="c-levels" type="number" min="1" value="3"></label>
+    <span id="level-range" class="hint"></span>
   </div>
   <div class="row">
     <label>Judge <select id="c-judge"></select></label>
@@ -375,6 +408,13 @@ INDEX_HTML = f"""<!doctype html>
     </div>
     <div id="log" class="log-body"></div>
   </section>
+  <section class="card results">
+    <div class="log-head">
+      <strong>Results</strong>
+      <span id="results-title" class="sub"></span>
+    </div>
+    <div class="table-wrap"><table id="results-table"></table></div>
+  </section>
 </main>
 <script>
 const PALETTE = {json.dumps(PALETTE)};
@@ -387,16 +427,19 @@ const pollInfo = document.getElementById("poll-info");
 const boardNote = document.getElementById("board-note");
 const logEl = document.getElementById("log");
 const autoScrollEl = document.getElementById("autoscroll");
-const stepsEl = document.getElementById("steps");
-const addStepBtn = document.getElementById("add-step");
+const cModel = document.getElementById("c-model");
 const cGame = document.getElementById("c-game");
 const cLevel = document.getElementById("c-level");
+const cLevels = document.getElementById("c-levels");
+const levelRange = document.getElementById("level-range");
 const cJudge = document.getElementById("c-judge");
 const cBudget = document.getElementById("c-budget");
 const condsEl = document.getElementById("conds");
 const startBtn = document.getElementById("start-btn");
 const stopBtn = document.getElementById("stop-btn");
 const ctrlInfo = document.getElementById("ctrl-info");
+const resultsTitle = document.getElementById("results-title");
+const resultsTable = document.getElementById("results-table");
 
 let lastBoardSize = 0;
 
@@ -453,60 +496,19 @@ function fillSelect(el, values, selected) {{
   }}
 }}
 
-function renumberSteps() {{
-  [...stepsEl.children].forEach((row, i) => {{
-    row.querySelector(".idx").textContent = (i + 1) + ".";
-  }});
-}}
-
 function gameLevels() {{
   return (optionsData.game_levels || {{}})[cGame.value] || 1;
 }}
 
-function applyLevelMax() {{
-  const levels = gameLevels();
-  const max = Math.max(0, levels - stepsEl.children.length);
-  cLevel.max = max;
-  if (Number(cLevel.value) > max) cLevel.value = max;
-  addStepBtn.disabled = stepsEl.children.length >= levels;
-  refreshStepLevels();
-}}
-
-function refreshStepLevels() {{
+function applyLevelLimits() {{
+  const total = gameLevels();
+  cLevel.max = total - 1;
+  if (Number(cLevel.value) > total - 1) cLevel.value = total - 1;
   const start = Number(cLevel.value) || 0;
-  [...stepsEl.children].forEach((row, i) => {{
-    row.querySelector(".s-level-label").textContent = "L" + (start + i);
-  }});
-}}
-
-function addStep(model) {{
-  const row = document.createElement("div");
-  row.className = "step";
-  const idx = document.createElement("span");
-  idx.className = "idx";
-  const levelLabel = document.createElement("span");
-  levelLabel.className = "s-level-label";
-  const modelSel = document.createElement("select");
-  modelSel.className = "s-model";
-  fillSelect(modelSel, optionsData.models, model);
-  const remove = document.createElement("button");
-  remove.type = "button";
-  remove.className = "s-remove";
-  remove.textContent = "x";
-  remove.onclick = () => {{ row.remove(); renumberSteps(); applyLevelMax(); }};
-  row.append(idx, levelLabel, modelSel, remove);
-  stepsEl.appendChild(row);
-  renumberSteps();
-  applyLevelMax();
-}}
-
-function collectSteps() {{
-  const start = Number(cLevel.value) || 0;
-  return [...stepsEl.children].map((row, i) => ({{
-    game: cGame.value,
-    level: start + i,
-    model: row.querySelector(".s-model").value,
-  }}));
+  cLevels.max = total - start;
+  if (Number(cLevels.value) > total - start) cLevels.value = total - start;
+  const count = Math.max(1, Number(cLevels.value) || 1);
+  levelRange.textContent = `L${{start}} to L${{start + count - 1}} of ${{total}}`;
 }}
 
 function collectConditions() {{
@@ -517,8 +519,9 @@ async function loadOptions() {{
   try {{
     const resp = await fetch("/api/options", {{ cache: "no-store" }});
     optionsData = await resp.json();
+    fillSelect(cModel, optionsData.models || [], optionsData.default_model);
     fillSelect(cGame, optionsData.games || []);
-    fillSelect(cJudge, optionsData.models || [], "minimax");
+    fillSelect(cJudge, optionsData.models || [], optionsData.default_judge);
     for (const condition of optionsData.conditions || []) {{
       const wrap = document.createElement("label");
       const box = document.createElement("input");
@@ -529,36 +532,33 @@ async function loadOptions() {{
       wrap.append(box, document.createTextNode(" " + condition));
       condsEl.appendChild(wrap);
     }}
-    addStep();
-    addStep();
-    addStep();
+    applyLevelLimits();
   }} catch (err) {{
     ctrlInfo.textContent = "options error: " + err.message;
   }}
 }}
 
-addStepBtn.onclick = () => addStep();
-cGame.onchange = applyLevelMax;
-cLevel.oninput = refreshStepLevels;
+cGame.onchange = applyLevelLimits;
+cLevel.oninput = applyLevelLimits;
+cLevels.oninput = applyLevelLimits;
 
 startBtn.onclick = async () => {{
-  const steps = collectSteps();
   const conditions = collectConditions();
-  if (!steps.length) {{
-    ctrlInfo.textContent = "add at least one step";
-    return;
-  }}
-  if (Number(steps[steps.length - 1].level) >= gameLevels()) {{
-    ctrlInfo.textContent = "this game has only " + gameLevels() + " levels, remove a step";
-    return;
-  }}
   if (!conditions.length) {{
     ctrlInfo.textContent = "pick at least one condition";
     return;
   }}
   startBtn.disabled = true;
   ctrlInfo.textContent = "starting...";
-  const body = {{ steps, conditions, judge: cJudge.value, budget: cBudget.value }};
+  const body = {{
+    model: cModel.value,
+    game: cGame.value,
+    level: cLevel.value,
+    levels: cLevels.value,
+    conditions,
+    judge: cJudge.value,
+    budget: cBudget.value,
+  }};
   try {{
     const resp = await fetch("/api/start", {{
       method: "POST",
@@ -651,6 +651,77 @@ function renderLog(events) {{
   logEl.scrollTop = autoScrollEl.checked ? logEl.scrollHeight : prevScroll;
 }}
 
+let resultsChain = "";
+
+function addRow(cells) {{
+  const row = resultsTable.insertRow();
+  for (const content of cells) {{
+    const td = row.insertCell();
+    td.append(...[].concat(content));
+  }}
+  return row;
+}}
+
+function textDiv(text, className) {{
+  const div = document.createElement("div");
+  div.textContent = text;
+  if (className) div.className = className;
+  return div;
+}}
+
+function renderResults(cells) {{
+  const conds = optionsData.conditions;
+  const levels = [...new Set(cells.map((c) => c.level))].sort((a, b) => a - b);
+  const byKey = new Map(cells.map((c) => [c.level + "|" + c.condition, c]));
+  resultsTable.textContent = "";
+  if (!levels.length) {{
+    addRow([textDiv("No finished or running levels for this chain yet.", "sub")]);
+    return;
+  }}
+  const head = resultsTable.insertRow();
+  for (const label of ["Level", ...conds]) {{
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.appendChild(th);
+  }}
+  const first = levels[0];
+  for (const level of levels) {{
+    addRow([textDiv("L" + level), ...conds.map((cond) => {{
+      const cell = byKey.get(level + "|" + cond);
+      if (!cell) return textDiv(level === first && cond !== "nothing" ? "same run as nothing" : "-", "sub");
+      return [
+        textDiv(cell.status, cell.status),
+        textDiv(`${{cell.actions ?? 0}} actions, ${{cell.calls ?? 0}} model calls`, "sub"),
+      ];
+    }})]);
+  }}
+  // The first level is played once for all conditions, so totals start after it.
+  const later = cells.filter((c) => c.level !== first);
+  if (levels.length > 1) {{
+    const last = levels[levels.length - 1];
+    const span = levels.length > 2 ? `L${{levels[1]}} to L${{last}}` : `L${{last}}`;
+    addRow([textDiv(`Total (${{span}})`), ...conds.map((cond) => {{
+      const done = later.filter((c) => c.condition === cond && (c.status === "won" || c.status === "lost"));
+      const wins = done.filter((c) => c.status === "won").length;
+      const actions = done.reduce((sum, c) => sum + (c.actions || 0), 0);
+      return [textDiv(`${{wins}} of ${{done.length}} won`), textDiv(`${{actions}} actions`, "sub")];
+    }})]);
+  }}
+}}
+
+async function refreshResults() {{
+  if (!resultsChain) {{
+    resultsTable.textContent = "";
+    return;
+  }}
+  try {{
+    const resp = await fetch("/api/results?chain=" + encodeURIComponent(resultsChain), {{ cache: "no-store" }});
+    renderResults((await resp.json()).cells || []);
+  }} catch (err) {{
+    resultsTitle.textContent = "results error: " + err.message;
+  }}
+}}
+
 const WAIT_EVENTS = ["api_request", "api_wait", "api_http_error", "provider_fallback", "agent_fallback"];
 
 function waitingText(events, status) {{
@@ -704,6 +775,15 @@ async function refresh() {{
       return;
     }}
 
+    const chainKey = active.store_chain || "";
+    if (chainKey !== resultsChain) {{
+      resultsChain = chainKey;
+      resultsTitle.textContent = chainKey
+        ? `${{active.chain}}, model ${{active.model_profile || "-"}}, seed ${{active.seed ?? "-"}}`
+        : "this run has no chain";
+      refreshResults();
+    }}
+
     const status = active.status || "unknown";
     statusBadge.className = "badge status-" + status;
     statusBadge.textContent = active.won ? status + " (WON)" : status;
@@ -742,13 +822,11 @@ async function refresh() {{
 fitBoard();
 refresh();
 setInterval(refresh, 750);
+setInterval(refreshResults, 3000);
 </script>
 </body>
 </html>
 """
-
-
-CONDITIONS = ["nothing", "trajectory", "notes", "ontology"]
 
 
 def _spawn_run(command: list[str], cwd: Path) -> subprocess.Popen:
@@ -792,10 +870,7 @@ class RunController:
                 return {"ok": False, "error": "a run is already in progress"}
             command = self._build_command(options)
             if command is None:
-                return {
-                    "ok": False,
-                    "error": "steps and a condition are required (trajectory is off when a level repeats)",
-                }
+                return {"ok": False, "error": "model, game, levels and a condition are required"}
             self._started_at = time.time()
             self._proc = _spawn_run(command, self._root)
             self._command = command
@@ -821,28 +896,20 @@ class RunController:
 
     @staticmethod
     def _build_command(options: dict[str, Any]) -> list[str] | None:
-        raw_steps = options.get("steps")
-        if not isinstance(raw_steps, list) or not raw_steps:
+        model = str(options.get("model") or "").strip()
+        game = str(options.get("game") or "").strip()
+        if not model or not game:
             return None
-        tasks: list[dict[str, Any]] = []
-        for step in raw_steps:
-            if not isinstance(step, dict):
-                return None
-            game = str(step.get("game") or "").strip()
-            model = str(step.get("model") or "").strip()
-            if not game or not model:
-                return None
-            try:
-                level = int(step.get("level") or 0)
-            except (TypeError, ValueError):
-                return None
-            tasks.append({"game_id": game, "level": level, "model": model})
+        try:
+            start = int(options.get("level", 0))
+            count = int(options.get("levels", 1))
+        except (TypeError, ValueError):
+            return None
+        if start < 0 or count < 1:
+            return None
 
-        conditions = [c for c in (options.get("conditions") or []) if c in CONDITIONS]
-        # Replaying a game and level already played would hand the solution to the next agent.
-        pairs = [(t["game_id"], t["level"]) for t in tasks]
-        if len(set(pairs)) < len(pairs):
-            conditions = [c for c in conditions if c != "trajectory"]
+        valid = load_experiment_config()["conditions"]["valid"]
+        conditions = [c for c in (options.get("conditions") or []) if c in valid]
         if not conditions:
             return None
 
@@ -851,11 +918,12 @@ class RunController:
             "name": f"custom_{stamp}",
             "group": "custom",
             "description": "Chain built in the monitor",
-            "tasks": tasks,
+            "tasks": [{"game_id": game, "level": level} for level in range(start, start + count)],
         }
         command = [
             "uv", "run", "python", "scripts/run_experiment.py",
             "--chain-json", json.dumps(spec),
+            "--model", model,
             "--conditions", ",".join(conditions),
             "--seeds", "0",
             "--continue-on-error",
@@ -888,7 +956,15 @@ def _monitor_options(root: Path) -> dict[str, Any]:
                 except (TypeError, ValueError):
                     game_levels[game_id] = 0
     models = [name for name in load_models_config().get("models", {}) if name != "mock"]
-    return {"games": games, "game_levels": game_levels, "models": models, "conditions": CONDITIONS}
+    exp = load_experiment_config()
+    return {
+        "games": games,
+        "game_levels": game_levels,
+        "models": models,
+        "conditions": exp["conditions"]["valid"],
+        "default_model": load_chains_config()["defaults"]["model_profile"],
+        "default_judge": exp["judge"]["model_profile"],
+    }
 
 
 class MonitorHandler(BaseHTTPRequestHandler):
@@ -929,6 +1005,11 @@ class MonitorHandler(BaseHTTPRequestHandler):
             payload = read_monitor_state(self._runs_dir, run_id=run_id)
             payload["control"] = self._controller.status()
             self._send_json(payload)
+            return
+
+        if parsed.path == "/api/results":
+            store_chain = parse_qs(parsed.query).get("chain", [""])[0]
+            self._send_json({"cells": chain_results(self._runs_dir, store_chain) if store_chain else []})
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)

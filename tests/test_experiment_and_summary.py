@@ -321,33 +321,28 @@ class ExperimentAndSummaryTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(run_experiment_cli(["--suite", "pilot", "--dry-run", "--seeds", "0"]), 0)
 
-    def test_multi_model_chain_and_knowledge_profile_from_config(self) -> None:
+    def test_chain_runs_on_one_model(self) -> None:
         chains = [
             ChainSpec(
                 name="three_step",
-                group="cross",
-                description="qwen to gemma to minimax",
-                tasks=(("gameA-1", 0), ("gameB-2", 0), ("gameA-1", 1)),
-                models=("qwen", "gemma", "minimax"),
+                group="levels",
+                description="three levels",
+                tasks=(("gameA-1", 0), ("gameA-1", 1), ("gameA-1", 2)),
             )
         ]
         planned = run_experiment(
             chains,
+            model_profile="gemma",
             conditions=("nothing", "notes"),
             seeds=(0,),
             dry_run=True,
         )
-        step_models = [(r["task_index"], r["condition"], r["model_profile"]) for r in planned]
         self.assertEqual(
-            step_models,
-            [
-                (0, "nothing", "qwen"),
-                (1, "nothing", "gemma"),
-                (2, "nothing", "minimax"),
-                (1, "notes", "gemma"),
-                (2, "notes", "minimax"),
-            ],
+            [(r["task_index"], r["condition"]) for r in planned],
+            [(0, "nothing"), (1, "nothing"), (2, "nothing"), (1, "notes"), (2, "notes")],
         )
+        self.assertEqual({r["model_profile"] for r in planned}, {"gemma"})
+        self.assertEqual({r["store_chain"] for r in planned}, {"three_step__gemma__s0"})
 
         with tempfile.TemporaryDirectory() as tmp:
             exp_cfg = Path(tmp) / "experiment.toml"
@@ -382,6 +377,20 @@ class ExperimentAndSummaryTests(unittest.TestCase):
 
         with self.assertRaises(OracleError):
             Agent(oracle=_AuthFailOracle()).play(Games(arcade=_FakeArcade()), "gameA-1", budget=1)
+
+    def test_step_prompt_is_compact(self) -> None:
+        oracle = MockOracle([json.dumps({"plan": ["ACTION1"]})])
+        Agent(oracle=oracle).play(Games(arcade=_FakeArcade()), "gameA-1", budget=1)
+        prompt = oracle.calls[0]["prompt"]
+        self.assertIn('"objects":[{', prompt)
+        self.assertNotIn('"center"', prompt)
+        self.assertNotIn('", "', prompt)
+
+    def test_unmatched_fallback_choice_keeps_playing(self) -> None:
+        oracle = MockOracle(["no json here", "Please provide the list of actions."])
+        result = Agent(oracle=oracle).play(Games(arcade=_FakeArcade()), "gameA-1", budget=1)
+        self.assertEqual(result.actions_taken, 1)
+        self.assertEqual(result.trajectory[0]["action"], "ACTION1")
 
 
 if __name__ == "__main__":

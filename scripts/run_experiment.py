@@ -20,9 +20,9 @@ def _split_csv(value: str | None) -> list[str] | None:
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run batch ARC-AGI-3 transfer experiments or check model endpoints.")
     parser.add_argument("--chains", default=None, help="Comma-separated chain names from configs/chains.toml")
-    parser.add_argument("--chain-json", default=None, help="Inline chain JSON with tasks (game_id, level, model)")
+    parser.add_argument("--chain-json", default=None, help="Inline chain JSON with tasks (game_id, level)")
     parser.add_argument("--suite", default=None, help="Chain suite name from configs/chains.toml")
-    parser.add_argument("--model", default=None, help="Model profile or comma-separated step models from configs/models.toml")
+    parser.add_argument("--model", default=None, help="Model profile from configs/models.toml, used by every agent in the chain")
     parser.add_argument("--knowledge", default=None, help="Knowledge writer profile override")
     parser.add_argument("--judge", default=None, help="Judge profile override")
     parser.add_argument("--conditions", default=None, help="Comma-separated conditions (default from chains.toml)")
@@ -40,8 +40,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.check_models:
-        profiles = _split_csv(args.check_models) or _split_csv(args.model) or ["minimax"]
-        report = check_model_profiles(profiles)
+        report = check_model_profiles(_split_csv(args.check_models) or [])
         print(json.dumps(report, indent=2))
         return 0 if all(item["status"] == "ok" for item in report) else 1
 

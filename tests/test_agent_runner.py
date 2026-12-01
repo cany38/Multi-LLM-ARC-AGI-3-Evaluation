@@ -232,12 +232,11 @@ class AgentAndRunnerTests(unittest.TestCase):
                 runner.run_task("leak-chain", "toy-1", level=0, condition="notes", seed=0)
                 self.assertEqual(store.load("leak-chain", condition="notes"), [])
 
-    def test_run_all_conditions_shares_t1_and_step_models(self) -> None:
+    def test_run_all_conditions_shares_t1(self) -> None:
         tasks = [("toy-1", 0), ("toy-2", 0)]
         facts = [{"subject": "Player", "relation": "moves_right", "object": "ACTION4"}]
-        player_qwen = MockOracle([json.dumps({"plan": ["ACTION4", "ACTION4"]})], model="qwen-9b")
-        player_gemma = MockOracle(
-            [json.dumps({"plan": ["ACTION4", "ACTION4"]}) for _ in range(4)],
+        player = MockOracle(
+            [json.dumps({"plan": ["ACTION4", "ACTION4"]}) for _ in range(5)],
             model="gemma-26b",
         )
         writer_oracle = MockOracle(
@@ -245,113 +244,78 @@ class AgentAndRunnerTests(unittest.TestCase):
             model="writer-model",
         )
         judge_oracle = MockOracle(["YES", "NO", "NO"], model="judge-model")
-        oracles = {"qwen": player_qwen, "gemma": player_gemma}
 
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / "store")
             runner = Runner(
                 games=Games(arcade=_ToyArcade()),
-                oracle=player_qwen,
+                oracle=player,
                 knowledge_oracle=writer_oracle,
                 judge_oracle=judge_oracle,
-                model_profile="qwen",
+                model_profile="gemma",
                 store=store,
                 runs_dir=Path(tmp) / "runs",
-                oracle_factory=lambda name: oracles[name],
             )
-            results = runner.run_all_conditions(
-                "shared-chain",
-                tasks,
-                seed=0,
-                models=("qwen", "gemma"),
-            )
-            self.assertEqual(len(player_qwen.calls), 1)
-            self.assertEqual(len(player_gemma.calls), 4)
+            results = runner.run_all_conditions("shared-chain", tasks, seed=0)
+            self.assertEqual(len(player.calls), 5)
             self.assertEqual(len(writer_oracle.calls), 3)
             self.assertEqual(len(judge_oracle.calls), 3)
-            self.assertEqual(results["notes"][0].exact_model, "qwen-9b")
-            self.assertEqual(results["notes"][1].exact_model, "gemma-26b")
+            self.assertIs(results["notes"][0], results["ontology"][0])
             self.assertEqual(len(store.load("shared-chain", condition="trajectory")), 1)
             self.assertEqual(len(store.load("shared-chain", condition="notes")), 1)
             self.assertEqual(len(store.load("shared-chain", condition="ontology")), 1)
 
-    def test_knowledge_writer_follows_step_player_model(self) -> None:
+    def test_knowledge_writer_defaults_to_player_model(self) -> None:
         tasks = [("toy-1", 0), ("toy-2", 0), ("toy-1", 0)]
-        facts = [{"subject": "Player", "relation": "moves_right", "object": "ACTION4"}]
+        facts_json = json.dumps([{"subject": "Player", "relation": "moves_right", "object": "ACTION4"}])
         plan = json.dumps({"plan": ["ACTION4", "ACTION4"]})
-        facts_json = json.dumps(facts)
-
-        player_a = MockOracle([plan, facts_json, "ACTION4 moves right."], model="model-a")
-        player_b = MockOracle(
-            [plan, facts_json, "ACTION4 moves right.", plan], model="model-b"
+        player = MockOracle(
+            [plan, facts_json, "ACTION4 moves right.", plan, facts_json, "ACTION4 moves right.", plan],
+            model="model-a",
         )
         judge = MockOracle(["YES", "NO", "YES", "NO"], model="judge-model")
-        oracles = {"model-a": player_a, "model-b": player_b}
 
         with tempfile.TemporaryDirectory() as tmp:
             runner = Runner(
                 games=Games(arcade=_ToyArcade()),
-                oracle=player_a,
+                oracle=player,
                 judge_oracle=judge,
                 model_profile="model-a",
                 store=Store(Path(tmp) / "store"),
                 runs_dir=Path(tmp) / "runs",
-                oracle_factory=lambda name: oracles[name],
             )
-            results = runner.run_chain(
-                "writer-chain",
-                tasks,
-                condition="notes",
-                seed=0,
-                models=("model-a", "model-b"),
-            )
+            results = runner.run_chain("writer-chain", tasks, condition="notes", seed=0)
 
-        self.assertEqual([r.exact_model for r in results], ["model-a", "model-b", "model-b"])
-        self.assertEqual(len(player_a.calls), 3)
-        self.assertEqual(len(player_b.calls), 4)
+        self.assertEqual([r.exact_model for r in results], ["model-a"] * 3)
+        self.assertEqual(len(player.calls), 7)
         self.assertEqual(len(judge.calls), 4)
-        for oracle in (player_a, player_b):
-            self.assertTrue(
-                any("Reply with a JSON array only" in call["prompt"] for call in oracle.calls)
-            )
+        self.assertTrue(any("Reply with a JSON array only" in call["prompt"] for call in player.calls))
 
     def test_explicit_knowledge_oracle_stays_fixed(self) -> None:
         tasks = [("toy-1", 0), ("toy-2", 0), ("toy-1", 0)]
-        facts = [{"subject": "Player", "relation": "moves_right", "object": "ACTION4"}]
+        facts_json = json.dumps([{"subject": "Player", "relation": "moves_right", "object": "ACTION4"}])
         plan = json.dumps({"plan": ["ACTION4", "ACTION4"]})
-        facts_json = json.dumps(facts)
-
-        player_a = MockOracle([plan], model="model-a")
-        player_b = MockOracle([plan, plan], model="model-b")
+        player = MockOracle([plan, plan, plan], model="model-a")
         writer = MockOracle(
             [facts_json, "ACTION4 moves right.", facts_json, "ACTION4 moves right."],
             model="fixed-writer",
         )
         judge = MockOracle(["YES", "NO", "YES", "NO"], model="judge-model")
-        oracles = {"model-a": player_a, "model-b": player_b}
 
         with tempfile.TemporaryDirectory() as tmp:
             runner = Runner(
                 games=Games(arcade=_ToyArcade()),
-                oracle=player_a,
+                oracle=player,
                 knowledge_oracle=writer,
                 judge_oracle=judge,
                 model_profile="model-a",
                 store=Store(Path(tmp) / "store"),
                 runs_dir=Path(tmp) / "runs",
-                oracle_factory=lambda name: oracles[name],
             )
-            runner.run_chain(
-                "fixed-chain",
-                tasks,
-                condition="notes",
-                seed=0,
-                models=("model-a", "model-b"),
-            )
+            runner.run_chain("fixed-chain", tasks, condition="notes", seed=0)
 
         self.assertEqual(len(writer.calls), 4)
-        self.assertEqual(len(player_a.calls), 1)
-        self.assertEqual(len(player_b.calls), 2)
+        self.assertEqual(len(player.calls), 3)
 
 
 if __name__ == "__main__":

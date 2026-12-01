@@ -12,7 +12,7 @@ import numpy as np
 
 from bsp3.games import Games
 from bsp3.logger import Logger
-from bsp3.monitor import INDEX_HTML, RunController, make_server, read_monitor_state
+from bsp3.monitor import RunController, chain_results, make_server, read_monitor_state
 from bsp3.oracle import FallbackOracle, MockOracle, OpenAICompatOracle, OracleError
 from bsp3.runner import Runner
 from bsp3.store import Store
@@ -232,25 +232,51 @@ class MonitorTests(unittest.TestCase):
                 self.assertIn("ls20-9607627b", options["games"])
                 self.assertNotIn("mock", options["models"])
                 self.assertEqual(options["conditions"], ["nothing", "trajectory", "notes", "ontology"])
+                self.assertEqual((options["default_model"], options["default_judge"]), ("minimax", "minimax"))
 
                 with urlopen(f"{base}/api/state") as resp:
                     state = json.loads(resp.read().decode("utf-8"))
                 self.assertFalse(state["control"]["running"])
 
                 self.assertFalse(_post_json(f"{base}/api/stop", {})["ok"])
-                self.assertFalse(_post_json(f"{base}/api/start", {"steps": []})["ok"])
+                self.assertFalse(_post_json(f"{base}/api/start", {"model": ""})["ok"])
             finally:
                 server.shutdown()
                 server.server_close()
                 thread.join(timeout=2)
 
+    def test_chain_results_fills_one_cell_per_level_and_condition(self) -> None:
+        chain = "levels_tu93__gemma__s0"
+        runs = {
+            "20261201_100000_L0_nothing": ({"status": "finished"}, {"level": 0, "condition": "nothing", "won": True, "actions_taken": 20, "model_calls": 18}),
+            "20261201_100100_L1_nothing": ({"status": "error"}, {"level": 1, "condition": "nothing", "won": False, "actions_taken": 3, "model_calls": 3}),
+            "20261201_100200_L1_nothing": ({"status": "finished"}, {"level": 1, "condition": "nothing", "won": False, "actions_taken": 48, "model_calls": 47}),
+            "20261201_100300_L1_notes": ({"status": "running", "level": 1, "condition": "notes", "step": 7, "model_calls": 6}, None),
+            "20261201_100400_other": ({"status": "finished"}, {"level": 1, "condition": "notes", "won": True}),
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, (live, summary) in runs.items():
+                run_dir = Path(tmp) / name
+                run_dir.mkdir()
+                store_chain = "levels_tu93__qwen__s0" if name.endswith("other") else chain
+                (run_dir / "live.json").write_text(json.dumps({**live, "store_chain": store_chain}), encoding="utf-8")
+                if summary:
+                    (run_dir / "summary.json").write_text(json.dumps({**summary, "store_chain": store_chain}), encoding="utf-8")
+
+            cells = {(c["level"], c["condition"]): c for c in chain_results(tmp, chain)}
+
+        self.assertEqual(set(cells), {(0, "nothing"), (1, "nothing"), (1, "notes")})
+        self.assertEqual(cells[(0, "nothing")], {"level": 0, "condition": "nothing", "status": "won", "actions": 20, "calls": 18})
+        self.assertEqual((cells[(1, "nothing")]["status"], cells[(1, "nothing")]["actions"]), ("lost", 48))
+        self.assertEqual((cells[(1, "notes")]["status"], cells[(1, "notes")]["actions"]), ("running", 7))
+
     def test_run_controller_builds_command(self) -> None:
         command = RunController._build_command(
             {
-                "steps": [
-                    {"game": "ls20-9607627b", "level": 0, "model": "minimax"},
-                    {"game": "ls20-9607627b", "level": 1, "model": "gemma"},
-                ],
+                "model": "gemma",
+                "game": "ls20-9607627b",
+                "level": "2",
+                "levels": "3",
                 "conditions": ["nothing", "notes"],
                 "judge": "minimax",
                 "budget": "5",
@@ -258,56 +284,23 @@ class MonitorTests(unittest.TestCase):
         )
         self.assertIsNotNone(command)
         self.assertEqual(command[:4], ["uv", "run", "python", "scripts/run_experiment.py"])
+        self.assertEqual(command[command.index("--model") + 1], "gemma")
         self.assertEqual(command[command.index("--conditions") + 1], "nothing,notes")
         self.assertEqual(command[command.index("--judge") + 1], "minimax")
         self.assertEqual(command[command.index("--budget") + 1], "5")
         spec = json.loads(command[command.index("--chain-json") + 1])
-        self.assertEqual([task["model"] for task in spec["tasks"]], ["minimax", "gemma"])
-        self.assertEqual([task["level"] for task in spec["tasks"]], [0, 1])
-
-        self.assertIsNone(RunController._build_command({"steps": [], "conditions": ["nothing"]}))
-        self.assertIsNone(
-            RunController._build_command({"steps": [{"game": "a", "level": 0, "model": "m"}], "conditions": []})
-        )
-        self.assertIsNone(
-            RunController._build_command(
-                {"steps": [{"game": "a", "level": "x", "model": "m"}], "conditions": ["nothing"]}
-            )
-        )
-        self.assertIsNone(
-            RunController._build_command(
-                {"steps": [{"game": "", "level": 0, "model": "m"}], "conditions": ["nothing"]}
-            )
+        self.assertEqual(
+            spec["tasks"],
+            [{"game_id": "ls20-9607627b", "level": level} for level in (2, 3, 4)],
         )
 
-    def test_build_command_drops_trajectory_on_same_level_chain(self) -> None:
-        same_level = [
-            {"game": "ls20-9607627b", "level": 0, "model": "a"},
-            {"game": "ls20-9607627b", "level": 0, "model": "b"},
-            {"game": "ls20-9607627b", "level": 0, "model": "c"},
-        ]
-        command = RunController._build_command(
-            {"steps": same_level, "conditions": ["nothing", "trajectory", "notes"]}
-        )
-        self.assertIsNotNone(command)
-        self.assertEqual(command[command.index("--conditions") + 1], "nothing,notes")
-
-        self.assertIsNone(RunController._build_command({"steps": same_level, "conditions": ["trajectory"]}))
-
-        mixed = [
-            {"game": "ls20-9607627b", "level": 0, "model": "a"},
-            {"game": "ls20-9607627b", "level": 1, "model": "b"},
-        ]
-        kept = RunController._build_command({"steps": mixed, "conditions": ["trajectory"]})
-        self.assertIsNotNone(kept)
-        self.assertEqual(kept[kept.index("--conditions") + 1], "trajectory")
-
-        partial_repeat = mixed + [{"game": "ls20-9607627b", "level": 0, "model": "c"}]
-        self.assertIsNone(RunController._build_command({"steps": partial_repeat, "conditions": ["trajectory"]}))
-
-    def test_index_html_plays_one_level_up_per_step(self) -> None:
-        self.assertIn("level: start + i", INDEX_HTML)
-        self.assertNotIn("same level would leak the solution", INDEX_HTML)
+        base = {"model": "m", "game": "a", "level": 0, "levels": 2, "conditions": ["nothing"]}
+        self.assertIsNotNone(RunController._build_command(base))
+        self.assertIsNone(RunController._build_command({**base, "conditions": []}))
+        self.assertIsNone(RunController._build_command({**base, "model": ""}))
+        self.assertIsNone(RunController._build_command({**base, "game": ""}))
+        self.assertIsNone(RunController._build_command({**base, "level": "x"}))
+        self.assertIsNone(RunController._build_command({**base, "levels": 0}))
 
     def test_run_controller_start_and_stop(self) -> None:
         class _FakeProc:
@@ -320,10 +313,10 @@ class MonitorTests(unittest.TestCase):
             runs_dir = Path(tmp) / "runs"
             controller = RunController(Path(tmp), runs_dir)
             payload = {
-                "steps": [
-                    {"game": "ls20-9607627b", "level": 0, "model": "mock"},
-                    {"game": "ls20-9607627b", "level": 1, "model": "mock"},
-                ],
+                "model": "mock",
+                "game": "ls20-9607627b",
+                "level": 0,
+                "levels": 2,
                 "conditions": ["nothing"],
             }
             with mock.patch("bsp3.monitor._spawn_run", return_value=_FakeProc()), mock.patch("bsp3.monitor._kill_run"):

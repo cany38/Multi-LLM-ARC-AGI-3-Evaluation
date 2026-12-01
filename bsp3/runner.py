@@ -1,12 +1,13 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from bsp3.agent import Agent, RunResult
 from bsp3.config import load_experiment_config
 from bsp3.games import Games
+from bsp3.grounding import without_centers
 from bsp3.judge import Judge
-from bsp3.knowledge import KnowledgeWriter
+from bsp3.knowledge import KnowledgeWriter, fit_trajectory
 from bsp3.logger import Logger
 from bsp3.oracle import Oracle, oracle_from_config
 from bsp3.store import Store
@@ -18,7 +19,7 @@ def _compact_trajectory(trajectory: Sequence[dict[str, Any]]) -> list[dict[str, 
             "step": item["step"],
             "action": item["action"],
             "action_data": item.get("action_data"),
-            "diff": item["state"].get("diff"),
+            "diff": without_centers(item["state"].get("diff")),
             "game_state": item.get("game_state"),
         }
         for item in trajectory
@@ -38,24 +39,14 @@ class Runner:
         judge_oracle: Oracle | None = None,
         model_profile: str | None = None,
         config_path: Path | str = "configs/experiment.toml",
-        models_config_path: Path | str = "configs/models.toml",
         runs_dir: Path | str | None = None,
-        oracle_factory: Callable[[str], Oracle] | None = None,
     ) -> None:
         exp = load_experiment_config(config_path)
         self._config_path = config_path
-        self._models_config_path = models_config_path
         self._games = games
-        self._oracle = oracle
         self._model_profile = model_profile
-        self._oracle_factory = oracle_factory
         self._agent = Agent.from_config(oracle, config_path=config_path)
-        self._agents: dict[str, Agent] = {}
-        self._oracles: dict[str, Oracle] = {}
-        if model_profile:
-            self._agents[model_profile] = self._agent
         self._store = store or Store.from_config(config_path)
-        self._knowledge_oracle = knowledge_oracle
         self._writer = KnowledgeWriter.from_config(
             knowledge_oracle or oracle, config_path=config_path
         )
@@ -66,12 +57,13 @@ class Runner:
             )
         )
         self._runs_dir = runs_dir or exp.get("paths", {}).get("runs_dir", "runs")
+        self._max_extract_chars = int(exp.get("knowledge", {}).get("max_extract_chars", 24000))
 
     @classmethod
     def from_config(
         cls,
         *,
-        model_profile: str = "minimax",
+        model_profile: str,
         knowledge_profile: str | None = None,
         judge_profile: str | None = None,
         offline: bool = True,
@@ -99,23 +91,7 @@ class Runner:
             judge_oracle=judge_oracle,
             model_profile=model_profile,
             config_path=config_path,
-            models_config_path=models_config_path,
-            oracle_factory=get_oracle,
         )
-
-    def _agent_for_profile(self, profile: str | None) -> tuple[Agent, Oracle, str | None]:
-        active = profile or self._model_profile
-        if not active or active == self._model_profile:
-            return self._agent, self._oracle, active
-        if active not in self._agents:
-            oracle = (
-                self._oracle_factory(active)
-                if self._oracle_factory is not None
-                else oracle_from_config(active, config_path=self._models_config_path)
-            )
-            self._agents[active] = Agent.from_config(oracle, config_path=self._config_path)
-            self._oracles[active] = oracle
-        return self._agents[active], self._oracles[active], active
 
     def run_task(
         self,
@@ -130,23 +106,17 @@ class Runner:
         extract_conditions: Sequence[str] | None = None,
         store_chain: str | None = None,
         task_index: int | None = None,
-        model_profile: str | None = None,
     ) -> RunResult:
         if condition not in self._valid_conditions:
             raise ValueError(f"Invalid condition {condition!r}; expected {self._valid_conditions}")
 
-        agent, player_oracle, active_profile = self._agent_for_profile(model_profile)
-        if self._knowledge_oracle is None:
-            self._writer = KnowledgeWriter.from_config(
-                player_oracle, config_path=self._config_path
-            )
         store_key = store_chain or chain
         knowledge = self._store.load_text(store_key, condition=condition)
         metadata: dict[str, Any] = {"chain": chain, "store_chain": store_key}
         if task_index is not None:
             metadata["task_index"] = task_index
-        if active_profile:
-            metadata["model_profile"] = active_profile
+        if self._model_profile:
+            metadata["model_profile"] = self._model_profile
 
         logger = Logger.for_run(
             game_id=game_id,
@@ -157,7 +127,7 @@ class Runner:
             runs_dir=self._runs_dir,
             metadata=metadata,
         )
-        result = agent.play(
+        result = self._agent.play(
             self._games,
             game_id,
             level=level,
@@ -222,13 +192,15 @@ class Runner:
         if not symbolic:
             return
 
+        # The writer and the judge must see the same steps.
+        shown = fit_trajectory(compact, self._max_extract_chars)
         facts = self._writer.extract_facts(
-            compact,
+            shown,
             game_id=result.game_id,
             level=result.level,
             outcome=result.outcome,
         )
-        verified = self._judge.filter_facts(facts, compact)
+        verified = self._judge.filter_facts(facts, shown)
         if not verified:
             return
 
@@ -264,11 +236,9 @@ class Runner:
         seed: int = 0,
         budget: int | None = None,
         store_chain: str | None = None,
-        models: Sequence[str] | None = None,
     ) -> list[RunResult]:
         results: list[RunResult] = []
         for idx, (game_id, level) in enumerate(tasks):
-            step_model = models[min(idx, len(models) - 1)] if models else None
             results.append(
                 self.run_task(
                     chain,
@@ -280,7 +250,6 @@ class Runner:
                     extract_knowledge=idx < len(tasks) - 1,
                     store_chain=store_chain,
                     task_index=idx,
-                    model_profile=step_model,
                 )
             )
         return results
@@ -294,7 +263,6 @@ class Runner:
         seed: int = 0,
         budget: int | None = None,
         store_chain: str | None = None,
-        models: Sequence[str] | None = None,
     ) -> dict[str, list[RunResult]]:
         conds = tuple(conditions or self._valid_conditions)
         if not tasks:
@@ -306,7 +274,6 @@ class Runner:
                 self._store.clear(store_key, condition=c)
 
         first_game, first_level = tasks[0]
-        first_model = models[0] if models else None
         first_cond = "nothing" if "nothing" in conds else conds[0]
         t1_result = self.run_task(
             chain,
@@ -319,14 +286,12 @@ class Runner:
             extract_conditions=conds if len(tasks) > 1 else (),
             store_chain=store_key,
             task_index=0,
-            model_profile=first_model,
         )
 
         out: dict[str, list[RunResult]] = {c: [t1_result] for c in conds}
         for cond in conds:
             for idx in range(1, len(tasks)):
                 game_id, level = tasks[idx]
-                step_model = models[min(idx, len(models) - 1)] if models else None
                 res = self.run_task(
                     chain,
                     game_id,
@@ -337,7 +302,6 @@ class Runner:
                     extract_knowledge=idx < len(tasks) - 1,
                     store_chain=store_key,
                     task_index=idx,
-                    model_profile=step_model,
                 )
                 out[cond].append(res)
         return out

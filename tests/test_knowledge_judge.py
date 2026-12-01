@@ -2,7 +2,7 @@ import json
 import unittest
 
 from bsp3.judge import Judge
-from bsp3.knowledge import KnowledgeWriter, validate_turtle
+from bsp3.knowledge import KnowledgeWriter, fit_trajectory, validate_turtle
 from bsp3.oracle import MockOracle
 
 
@@ -41,6 +41,24 @@ class KnowledgeAndJudgeTests(unittest.TestCase):
 
         self.assertEqual(writer.as_notes([]), "")
         self.assertEqual(writer.as_owl([]), "")
+
+    def test_fit_trajectory_keeps_first_and_last_steps(self) -> None:
+        steps = [{"step": i, "action": "ACTION1", "diff": {"changed_pixels": i}} for i in range(1, 101)]
+        self.assertEqual(fit_trajectory(steps, 0), steps)
+        self.assertEqual(fit_trajectory(steps, 100_000), steps)
+
+        fitted = fit_trajectory(steps, 2000)
+        self.assertLessEqual(len(json.dumps(fitted, separators=(",", ":"))), 2000 + 30)
+        marker = next(i for i, s in enumerate(fitted) if "omitted_steps" in s)
+        kept = [s["step"] for s in fitted if "step" in s]
+        self.assertEqual(kept[0], 1)
+        self.assertEqual(kept[-1], 100)
+        self.assertEqual(fitted[marker]["omitted_steps"], 100 - len(kept))
+        self.assertEqual(kept, list(range(1, marker + 1)) + list(range(101 - len(kept) + marker, 101)))
+
+        oracle = MockOracle(["[]"])
+        KnowledgeWriter(oracle).extract_facts(fitted, game_id="g", level=0, outcome="GAME_OVER")
+        self.assertIn("Steps: 100", oracle.calls[0]["prompt"])
 
     def test_invalid_turtle_rejected(self) -> None:
         self.assertFalse(validate_turtle("not turtle"))

@@ -8,10 +8,10 @@ from typing import Any
 
 from bsp3.config import load_experiment_config, load_prompt, render_prompt
 from bsp3.games import GameObservation, Games
-from bsp3.grounding import Grounding
+from bsp3.grounding import Grounding, without_centers
 from bsp3.knowledge import parse_json_payload
 from bsp3.logger import Logger
-from bsp3.oracle import Oracle, OracleError, OracleResponse, TokenUsage
+from bsp3.oracle import ChoiceError, Oracle, OracleError, OracleResponse, TokenUsage
 
 
 @dataclass(slots=True)
@@ -83,6 +83,10 @@ def _knowledge_block(condition: str, knowledge: str) -> str:
     return f"Transferred knowledge ({condition}):\n{knowledge}"
 
 
+def _prompt_json(value: Any) -> str:
+    return json.dumps(without_centers(value), ensure_ascii=False, separators=(",", ":"))
+
+
 def _won_level(obs: GameObservation, start_level: int, start_completed: int) -> bool:
     return (
         obs.state == "WIN"
@@ -103,9 +107,9 @@ class Agent:
         plan_steps: int = 5,
         budget_multiplier: float = 3.0,
         default_max_steps: int = 100,
-        max_history_steps: int = 15,
+        max_history_steps: int = 5,
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 4096,
     ) -> None:
         self._oracle = oracle
         self._grounding = grounding or Grounding()
@@ -133,9 +137,9 @@ class Agent:
             plan_steps=int(acfg.get("plan_steps", 5)),
             budget_multiplier=float(acfg.get("budget_multiplier", 3.0)),
             default_max_steps=int(acfg.get("default_max_steps", 100)),
-            max_history_steps=int(acfg.get("max_history_steps", 15)),
+            max_history_steps=int(acfg.get("max_history_steps", 5)),
             temperature=float(acfg.get("temperature", 0.0)),
-            max_tokens=int(acfg.get("max_tokens", 1024)),
+            max_tokens=int(acfg.get("max_tokens", 4096)),
         )
 
     def _ask_plan(
@@ -168,8 +172,9 @@ class Agent:
             budget_remaining=budget_remaining,
             actions=", ".join(obs.available_actions),
             knowledge_section=_knowledge_block(condition, knowledge),
-            recent_history=json.dumps(recent, ensure_ascii=False),
-            state_json=json.dumps(state, ensure_ascii=False),
+            recent_history=_prompt_json(recent),
+            # the latest diff is already the last history entry
+            state_json=_prompt_json({k: v for k, v in state.items() if k != "diff"}),
             plan_steps=self.plan_steps,
         )
         response: OracleResponse | None = None
@@ -199,12 +204,15 @@ class Agent:
                         "reason": reason or "invalid_plan_json",
                     }
                 )
-            fallback_action = self._oracle.choose(
-                f"Pick one action for step {len(trajectory) + 1}:",
-                obs.available_actions,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-            )
+            try:
+                fallback_action = self._oracle.choose(
+                    f"Pick one action for step {len(trajectory) + 1}:",
+                    obs.available_actions,
+                    temperature=self.temperature,
+                    max_tokens=self.max_tokens,
+                )
+            except ChoiceError:
+                fallback_action = obs.available_actions[len(trajectory) % len(obs.available_actions)]
             response = self._oracle.last_response or response
             if fallback_action == "ACTION6":
                 h, w = state["shape"]

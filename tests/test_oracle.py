@@ -180,6 +180,19 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(oracle.generate("q"), "done")
         self.assertGreaterEqual(now[0] - 100.0, 5.0)
 
+        statuses[:] = [503, 503, 503, 200]
+        start = now[0]
+        quick = GeminiOracle(
+            ["k1", "k2", "k3"],
+            session=_FakeSession(handler),
+            attempts=12,
+            server_error_cooldown_s=1.0,
+            clock_fn=lambda: now[0],
+            sleep_fn=lambda dt: now.__setitem__(0, now[0] + dt),
+        )
+        self.assertEqual(quick.generate("q"), "done")
+        self.assertEqual(now[0] - start, 1.0)
+
         statuses[:] = [503] * 3
         short = GeminiOracle(
             ["k1", "k2", "k3"],

@@ -3,8 +3,12 @@ kind = "gemini"
 base_url = "https://generativelanguage.googleapis.com/v1beta"
 keys_env = ["GEMINI_API_KEYS", "GEMINI_API_KEY"]
 timeout_s = 120.0
-cooldown_s = 15.0
-max_wait_s = 5.0
+# A 429 benches the key for a minute and the run waits for it, instead of failing after 5 s.
+cooldown_s = 60.0
+max_wait_s = 90.0
+# Pause for a key after a network error and after a 5xx reply.
+network_cooldown_s = 2.0
+server_error_cooldown_s = 5.0
 min_interval_s = 0.0
 # "High demand" 503s come in short bursts; 4 rounds over the keys with 5 s pauses ride them out.
 attempts = 12
@@ -17,6 +21,8 @@ keys_env = ["NVIDIA_API_KEY"]
 timeout_s = 300.0
 cooldown_s = 20.0
 max_wait_s = 45.0
+network_cooldown_s = 2.0
+server_error_cooldown_s = 5.0
 min_interval_s = 2.0
 stream = true
 
@@ -28,6 +34,8 @@ keys_env = ["QWEN_API_KEY"]
 timeout_s = 120.0
 cooldown_s = 10.0
 max_wait_s = 5.0
+network_cooldown_s = 2.0
+server_error_cooldown_s = 5.0
 min_interval_s = 0.0
 
 [[models.gemma]]

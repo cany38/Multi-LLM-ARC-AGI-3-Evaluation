@@ -6,11 +6,13 @@ Bachelor Semester Project 3 (BSP3) at the University of Luxembourg, by Can Yıld
 
 In ARC-AGI-3 an agent starts a game without knowing the rules or the goal. It tries actions, watches what changes and works the game out as it plays. When the next game starts, everything it figured out is usually gone.
 
-We want to know whether that knowledge can be passed on. A first agent plays a game and writes down what it learned: which objects matter, how they move, what seems to finish a level. The next agent reads those notes before playing a related task, usually the next level or a game with similar rules, then adds what it learns itself. A third agent gets the notes of both. 3 tasks this becomes a chain of agents, each starting from what the previous ones left behind.
+We want to know whether that knowledge can be passed on. A first agent plays a game and writes down what it learned: which objects matter, how they move, what seems to finish a level. The next agent reads those notes before playing a related task, usually the next level or a game with similar rules, then adds what it learns itself. A third agent gets the notes of both. Over 3 to 10 tasks this becomes a chain of agents, each starting from what the previous ones left behind.
 
 Two questions drive the project. Do later agents need fewer actions and model calls? And does it matter how the knowledge is written down?
 
 ## How we test it
+
+We pick one model and one game. The model first plays each level on its own, knowing only the game ID, the level and the list of actions. Then it plays the same levels as a chain, and what it learned on level j goes to level j+1, j+2 and so on. Every agent in a chain uses the same model, and we repeat the whole thing with each of our three models.
 
 Each later agent plays its task once under each of four conditions:
 
@@ -31,7 +33,7 @@ Knowledge that moves between agents stays symbolic. Before a fact enters the ont
 
 ## Models
 
-MiniMax M3.1 Flash runs the main experiments. Gemma 4 26B and Qwen 3.5 9B repeat a smaller set of runs, so we can see whether the results hold for other models, including a small one. MiniMax uses NVIDIA's free endpoint, Gemma uses Google AI Studio and rotates between several API keys, and Qwen runs on the university's HPC cluster over an SSH tunnel. Each agent writes its notes with its own model, and the judge runs on MiniMax by default.
+Three models run the experiment: MiniMax M3.1 Flash, Gemma 4 26B and Qwen 3.5 9B, the small one. MiniMax uses NVIDIA's free endpoint, Gemma uses Google AI Studio and rotates between several API keys, and Qwen runs on the university's HPC cluster over an SSH tunnel. A chain never mixes models. Its agents play and write their notes with the chain's model, and the judge runs on MiniMax by default.
 
 ## Setup
 
@@ -52,9 +54,11 @@ Start the project and open the live monitor:
 python start.py
 ```
 
-The monitor shows the board and the model calls of the active run, and you can open older runs from the list. To start a chain, pick a game and a starting level, then add one step per agent and choose its model. Each step plays one level higher than the one before. Pick the judge, the conditions and an optional budget, then press Start. Stop ends the whole chain.
+The monitor shows the board and the model calls of the active run, and you can open older runs from the list. To start a chain, pick the model, the game, a starting level and how many levels to play. Pick the judge, the conditions and an optional budget, then press Start. The model plays every level without knowledge first, then runs the chain once per transfer condition. Stop ends the whole chain.
 
-![Live monitor with a chain set up for ar25: the game board on the left and the API and agent log on the right](docs/images/monitor.png)
+The results table at the bottom covers the chain of the run on screen. It has one row per level and one column per condition, and each cell says whether the level was won, with the number of actions and model calls. The first level is played once and shared by all conditions, and the last row adds up the later levels.
+
+![Live monitor after a short two level tu93 chain with Gemma: chain controls at the top, the game board and the API and agent log in the middle, and the results table at the bottom](docs/images/monitor.png)
 
 Run the tests (mock answers, no API keys):
 
@@ -62,11 +66,11 @@ Run the tests (mock answers, no API keys):
 uv run python -m unittest discover -s tests -v
 ```
 
-Run an experiment suite (`--resume` skips runs that already finished):
+Run the level experiment for one model (`--resume` skips runs that already finished), then repeat it with `--model qwen` and `--model minimax`:
 
 ```bash
-uv run python scripts/run_experiment.py --suite pilot --model minimax --dry-run
-uv run python scripts/run_experiment.py --suite cross --model minimax --resume --continue-on-error
+uv run python scripts/run_experiment.py --suite levels --model gemma --dry-run
+uv run python scripts/run_experiment.py --suite levels --model gemma --resume --continue-on-error
 ```
 
 Collect the logged runs into `runs/results_summary.csv` and `runs/results_summary.md`:

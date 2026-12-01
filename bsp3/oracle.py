@@ -18,6 +18,10 @@ class OracleError(RuntimeError):
     """Raised when an oracle provider cannot return a valid response."""
 
 
+class ChoiceError(OracleError):
+    """Raised when a reply names none of the offered options."""
+
+
 @dataclass(frozen=True, slots=True)
 class TokenUsage:
     prompt_tokens: int = 0
@@ -81,7 +85,7 @@ def _match_option(reply: str, options: Sequence[str]) -> str:
     if len(hits) == 1:
         return hits[0]
 
-    raise OracleError(f"Could not match choice {reply!r} to {list(options)}")
+    raise ChoiceError(f"Could not match choice {reply!r} to {list(options)}")
 
 
 def _parse_retry_after(headers: Any, default_s: float) -> float:
@@ -267,6 +271,8 @@ class _KeyedHttpOracle(Oracle, ABC):
         min_interval_s: float = 0.0,
         cooldown_s: float = 15.0,
         max_wait_s: float = 5.0,
+        network_cooldown_s: float = 2.0,
+        server_error_cooldown_s: float = 5.0,
         max_tokens: int | None = None,
         attempts: int | None = None,
         session: requests.Session | None = None,
@@ -284,6 +290,8 @@ class _KeyedHttpOracle(Oracle, ABC):
         self._min_interval_s = min_interval_s
         self._cooldown_s = cooldown_s
         self._max_wait_s = max_wait_s
+        self._network_cooldown_s = network_cooldown_s
+        self._server_error_cooldown_s = server_error_cooldown_s
         self._max_tokens = max_tokens
         self._session = session or requests.Session()
         self._sleep = sleep_fn
@@ -398,7 +406,7 @@ class _KeyedHttpOracle(Oracle, ABC):
                     )
                     return parsed
             except requests.RequestException as exc:
-                self._cooldown_until[idx] = self._clock() + min(2.0, self._cooldown_s)
+                self._cooldown_until[idx] = self._clock() + min(self._network_cooldown_s, self._cooldown_s)
                 self._emit("api_error", key_index=idx + 1, attempt=attempt, error=str(exc))
                 errors.append(f"key#{idx + 1}: {exc}")
                 continue
@@ -428,7 +436,7 @@ class _KeyedHttpOracle(Oracle, ABC):
                 self._cooldown_until[idx] = self._clock() + wait
             elif resp.status_code >= 500:
                 self._cooldown_until[idx] = self._clock() + min(
-                    5.0, self._cooldown_s, self._max_wait_s
+                    self._server_error_cooldown_s, self._cooldown_s, self._max_wait_s
                 )
             else:
                 raise OracleError(f"{self.provider}: HTTP {resp.status_code} ({snippet})")
@@ -713,6 +721,8 @@ def oracle_from_config(
             "timeout_s": float(pcfg.get("timeout_s", 60.0)),
             "cooldown_s": float(pcfg.get("cooldown_s", 15.0)),
             "max_wait_s": float(pcfg.get("max_wait_s", 5.0)),
+            "network_cooldown_s": float(pcfg.get("network_cooldown_s", 2.0)),
+            "server_error_cooldown_s": float(pcfg.get("server_error_cooldown_s", 5.0)),
             "min_interval_s": float(pcfg.get("min_interval_s", 0.0)),
             "max_tokens": int(raw_max_tokens) if raw_max_tokens is not None else None,
             "attempts": int(pcfg["attempts"]) if "attempts" in pcfg else None,

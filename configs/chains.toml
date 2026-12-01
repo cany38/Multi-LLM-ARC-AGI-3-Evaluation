@@ -2,7 +2,7 @@
 conditions = ["nothing", "trajectory", "notes", "ontology"]
 seeds = [0, 1, 2]
 model_profile = "minimax"
-suite = "cross"
+suite = "levels"
 
 [suites]
 pilot = ["within_tu93", "chain2_click_align"]
@@ -14,6 +14,7 @@ cross = [
   "chain4_hud_board",
   "chain5_barriers",
 ]
+levels = ["levels_tu93", "levels_ft09", "levels_lp85", "levels_cd82"]
 all = [
   "within_tu93",
   "within_ls20",
@@ -25,6 +26,10 @@ all = [
   "chain3_pattern_grid",
   "chain4_hud_board",
   "chain5_barriers",
+  "levels_tu93",
+  "levels_ft09",
+  "levels_lp85",
+  "levels_cd82",
 ]
 
 [chains.within_tu93]
@@ -110,4 +115,51 @@ tasks = [
   { game_id = "ka59-38d34dbb", level = 0 },
   { game_id = "sk48-d8078629", level = 0 },
   { game_id = "dc22-fdcac232", level = 0 },
+]
+
+# Supervisor's level plan: one model for every agent, level j passes its notes to j+1, j+2, ...
+# The "nothing" condition plays each level in isolation.
+
+[chains.levels_tu93]
+group = "levels"
+description = "Levels 0-4 of tu93, corridor grid navigation"
+tasks = [
+  { game_id = "tu93-0768757b", level = 0 },
+  { game_id = "tu93-0768757b", level = 1 },
+  { game_id = "tu93-0768757b", level = 2 },
+  { game_id = "tu93-0768757b", level = 3 },
+  { game_id = "tu93-0768757b", level = 4 },
+]
+
+[chains.levels_ft09]
+group = "levels"
+description = "Levels 0-4 of ft09, 2x2 block click puzzle"
+tasks = [
+  { game_id = "ft09-0d8bbf25", level = 0 },
+  { game_id = "ft09-0d8bbf25", level = 1 },
+  { game_id = "ft09-0d8bbf25", level = 2 },
+  { game_id = "ft09-0d8bbf25", level = 3 },
+  { game_id = "ft09-0d8bbf25", level = 4 },
+]
+
+[chains.levels_lp85]
+group = "levels"
+description = "Levels 0-4 of lp85, color ring click puzzle"
+tasks = [
+  { game_id = "lp85-305b61c3", level = 0 },
+  { game_id = "lp85-305b61c3", level = 1 },
+  { game_id = "lp85-305b61c3", level = 2 },
+  { game_id = "lp85-305b61c3", level = 3 },
+  { game_id = "lp85-305b61c3", level = 4 },
+]
+
+[chains.levels_cd82]
+group = "levels"
+description = "Levels 0-4 of cd82, top-left color reference"
+tasks = [
+  { game_id = "cd82-fb555c5d", level = 0 },
+  { game_id = "cd82-fb555c5d", level = 1 },
+  { game_id = "cd82-fb555c5d", level = 2 },
+  { game_id = "cd82-fb555c5d", level = 3 },
+  { game_id = "cd82-fb555c5d", level = 4 },
 ]

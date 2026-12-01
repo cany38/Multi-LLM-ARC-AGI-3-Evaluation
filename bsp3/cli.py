@@ -1,6 +1,7 @@
 import argparse
 import json
 
+from bsp3.experiment import load_chains_config
 from bsp3.runner import Runner
 
 
@@ -15,7 +16,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         choices=["nothing", "trajectory", "notes", "ontology"],
         help="Transfer condition",
     )
-    parser.add_argument("--model", default="minimax", help="Model profile from configs/models.toml")
+    parser.add_argument(
+        "--model",
+        default=None,
+        help="Model profile from configs/models.toml (default: model_profile in configs/chains.toml)",
+    )
     parser.add_argument("--judge", default=None, help="Judge profile override")
     parser.add_argument("--budget", type=int, default=None, help="Action budget override")
     parser.add_argument("--seed", type=int, default=0, help="Random seed")
@@ -31,7 +36,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     runner = Runner.from_config(
-        model_profile=args.model,
+        model_profile=args.model or load_chains_config()["defaults"]["model_profile"],
         judge_profile=args.judge,
         offline=not args.online,
     )

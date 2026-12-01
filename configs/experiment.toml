@@ -2,7 +2,7 @@
 plan_steps = 5
 budget_multiplier = 3.0
 default_max_steps = 100
-max_history_steps = 15
+max_history_steps = 5
 temperature = 0.0
 max_tokens = 4096
 
@@ -15,6 +15,8 @@ temperature = 0.0
 max_tokens = 8192
 max_trajectory_steps = 30
 max_trajectory_chars = 12000
+# Steps the knowledge writer and the judge read per level, roughly 8k tokens. Qwen's server allows 32k.
+max_extract_chars = 24000
 
 [judge]
 model_profile = "minimax"

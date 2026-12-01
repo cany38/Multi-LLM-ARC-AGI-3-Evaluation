@@ -16,6 +16,26 @@ _CLASS_TYPES = frozenset({"owl:Class", "rdfs:Class"})
 _PROP_TYPES = frozenset({"owl:ObjectProperty", "owl:DatatypeProperty", "rdf:Property"})
 
 
+def fit_trajectory(steps: Sequence[dict[str, Any]], max_chars: int) -> list[dict[str, Any]]:
+    """Cut steps from the middle until the JSON fits, leaving an omitted_steps marker."""
+    # The first steps show what each action does and the last ones how the level ended.
+    sizes = [len(json.dumps(s, ensure_ascii=False, separators=(",", ":"))) + 1 for s in steps]
+    total = sum(sizes)
+    if max_chars <= 0 or total <= max_chars:
+        return list(steps)
+    lo = hi = len(steps) // 2
+    take_right = True
+    while total > max_chars and (lo > 0 or hi < len(steps)):
+        if (take_right and hi < len(steps)) or lo == 0:
+            total -= sizes[hi]
+            hi += 1
+        else:
+            lo -= 1
+            total -= sizes[lo]
+        take_right = not take_right
+    return [*steps[:lo], {"omitted_steps": hi - lo}, *steps[hi:]]
+
+
 def strip_code_fences(text: str) -> str:
     raw = text.strip()
     if not raw.startswith("```"):
@@ -131,7 +151,7 @@ class KnowledgeWriter:
         *,
         prompts_dir: Path | str = "prompts",
         temperature: float = 0.0,
-        max_tokens: int = 1024,
+        max_tokens: int = 8192,
     ) -> None:
         self._oracle = oracle
         self._prompts_dir = prompts_dir
@@ -151,7 +171,7 @@ class KnowledgeWriter:
             oracle,
             prompts_dir=prompts_dir,
             temperature=float(kcfg.get("temperature", 0.0)),
-            max_tokens=int(kcfg.get("max_tokens", 1024)),
+            max_tokens=int(kcfg.get("max_tokens", 8192)),
         )
 
     def extract_facts(
@@ -168,8 +188,8 @@ class KnowledgeWriter:
             game_id=game_id or "unknown",
             level=level,
             outcome=outcome or "unknown",
-            steps_count=len(trajectory),
-            trajectory_json=json.dumps(list(trajectory), ensure_ascii=False),
+            steps_count=max((s.get("step", 0) for s in trajectory), default=0),
+            trajectory_json=json.dumps(list(trajectory), ensure_ascii=False, separators=(",", ":")),
         )
         reply = self._oracle.generate(
             prompt, temperature=self._temperature, max_tokens=self._max_tokens
