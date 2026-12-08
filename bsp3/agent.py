@@ -250,7 +250,7 @@ class Agent:
         start_level = obs.level
         start_completed = obs.levels_completed
         prev_frame = None
-        state = self._grounding.describe(obs.frame, prev_frame)
+        state = self._grounding.describe(obs.frame, prev_frame, obs.ui_mask)
 
         trajectory: list[dict[str, Any]] = []
         queue: deque[PlannedAction] = deque()
@@ -358,7 +358,7 @@ class Agent:
                 step_act = queue.popleft()
                 prev_frame = obs.frame
                 obs = games.step(step_act.action, data=step_act.data)
-                state = self._grounding.describe(obs.frame, prev_frame)
+                state = self._grounding.describe(obs.frame, prev_frame, obs.ui_mask)
 
                 entry = {
                     "step": step_idx,

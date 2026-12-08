@@ -53,10 +53,44 @@ class GroundingTests(unittest.TestCase):
         self.assertEqual(diff["disappeared"][0]["color"], 2)
         self.assertGreater(diff["changed_pixels"], 0)
 
+    def test_ui_pixels_stay_out_of_board(self) -> None:
+        prev = np.zeros((8, 8), dtype=np.int8)
+        prev[7, :] = 6
+        prev[2, 2] = 3
+        curr = prev.copy()
+        curr[7, 7] = 0
+        ui_mask = np.zeros((8, 8), dtype=bool)
+        ui_mask[7, :] = True
+
+        state = describe(curr, prev, ui_mask=ui_mask)
+        self.assertEqual(state["diff"]["changed_pixels"], 0)
+        self.assertEqual(state["diff"]["ui_changed_pixels"], 1)
+        self.assertEqual(state["ui"], {"bbox": [0, 7, 7, 7], "colors": {0: 1, 6: 7}})
+        self.assertEqual([o["color"] for o in state["objects"]], [3])
+
+        whole = describe(curr, prev, ui_mask=ui_mask, max_ui_pixels=4)
+        self.assertNotIn("ui", whole)
+        self.assertEqual(whole["diff"]["changed_pixels"], 1)
+
+    def test_tu93_move_counter_is_ui(self) -> None:
+        if not Path("environment_files/tu93").exists():
+            self.skipTest("offline environment_files not downloaded")
+        games = Games(offline=True)
+        obs0 = games.reset("tu93-0768757b", level=0, seed=0)
+        self.assertEqual(int(obs0.ui_mask.sum()), 64)
+        self.assertTrue(obs0.ui_mask[63].all())
+
+        # the first ACTION1 is blocked and only the counter at the bottom moves
+        obs1 = games.step("ACTION1")
+        state = Grounding().describe(obs1.frame, obs0.frame, obs1.ui_mask)
+        self.assertEqual(state["diff"]["changed_pixels"], 0)
+        self.assertEqual(state["diff"]["ui_changed_pixels"], 1)
+
     def test_grounding_from_config_and_real_ls20_step(self) -> None:
         g = Grounding.from_config()
         self.assertEqual(g.connectivity, 4)
         self.assertEqual(g.max_objects, 64)
+        self.assertEqual(g.max_ui_pixels, 256)
 
         if not Path("environment_files/ls20").exists():
             self.skipTest("offline environment_files not downloaded")

@@ -206,39 +206,69 @@ def describe(
     frame: np.ndarray,
     previous_frame: np.ndarray | None = None,
     *,
+    ui_mask: np.ndarray | None = None,
     connectivity: int = 4,
     max_objects: int | None = 64,
+    max_ui_pixels: int = 256,
 ) -> dict[str, Any]:
-    """Turn a grid frame (and optional previous frame) into JSON-ready symbols."""
+    """Turn a grid frame (and optional previous frame) into JSON-ready symbols.
+
+    Pixels in ui_mask, the game's own display such as a move counter, are kept out
+    of the objects and changed_pixels and summarized under "ui" instead.
+    """
     curr = np.asarray(frame)
+    prev = None if previous_frame is None else np.asarray(previous_frame)
+    ui: dict[str, Any] | None = None
+    ui_changed = 0
+    # In some games (bp35, lf52) the UI layer draws the whole board.
+    if ui_mask is not None and 0 < np.count_nonzero(ui_mask) <= max_ui_pixels:
+        ys, xs = np.nonzero(ui_mask)
+        values, counts = np.unique(curr[ui_mask], return_counts=True)
+        ui = {
+            "bbox": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())],
+            "colors": {int(v): int(n) for v, n in zip(values, counts)},
+        }
+        board_bg = _background_color(curr[~ui_mask])
+        if prev is not None:
+            ui_changed = int(np.count_nonzero((curr != prev) & ui_mask))
+            prev = np.where(ui_mask, board_bg, prev)
+        curr = np.where(ui_mask, board_bg, curr)
+
     curr_objs, bg = extract_objects(
         curr, connectivity=connectivity, max_objects=max_objects
     )
     colors = sorted(int(c) for c in np.unique(curr))
     diff: dict[str, Any] | None = None
-    if previous_frame is not None:
-        prev = np.asarray(previous_frame)
+    if prev is not None:
         prev_objs, _ = extract_objects(
             prev, connectivity=connectivity, max_objects=max_objects
         )
         diff = _diff_objects(prev, curr, prev_objs, curr_objs)
+        if ui is not None:
+            diff["ui_changed_pixels"] = ui_changed
 
     h, w = curr.shape
-    return {
+    state = {
         "shape": [int(h), int(w)],
         "background_color": bg,
         "colors": colors,
         "objects": curr_objs,
         "diff": diff,
     }
+    if ui is not None:
+        state["ui"] = ui
+    return state
 
 
 class Grounding:
     """Configured frame-to-JSON symbolic grounder."""
 
-    def __init__(self, *, connectivity: int = 4, max_objects: int = 64) -> None:
+    def __init__(
+        self, *, connectivity: int = 4, max_objects: int = 64, max_ui_pixels: int = 256
+    ) -> None:
         self.connectivity = connectivity
         self.max_objects = max_objects
+        self.max_ui_pixels = max_ui_pixels
 
     @classmethod
     def from_config(cls, config_path: Path | str = "configs/experiment.toml") -> "Grounding":
@@ -246,14 +276,20 @@ class Grounding:
         return cls(
             connectivity=int(cfg.get("connectivity", 4)),
             max_objects=int(cfg.get("max_objects", 64)),
+            max_ui_pixels=int(cfg.get("max_ui_pixels", 256)),
         )
 
     def describe(
-        self, frame: np.ndarray, previous_frame: np.ndarray | None = None
+        self,
+        frame: np.ndarray,
+        previous_frame: np.ndarray | None = None,
+        ui_mask: np.ndarray | None = None,
     ) -> dict[str, Any]:
         return describe(
             frame,
             previous_frame,
+            ui_mask=ui_mask,
             connectivity=self.connectivity,
             max_objects=self.max_objects,
+            max_ui_pixels=self.max_ui_pixels,
         )

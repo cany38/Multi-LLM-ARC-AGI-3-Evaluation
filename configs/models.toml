@@ -18,13 +18,27 @@ kind = "openai_compat"
 base_url_env = "LLM_BASE_URL"
 default_base_url = "https://integrate.api.nvidia.com/v1"
 keys_env = ["NVIDIA_API_KEY"]
-timeout_s = 300.0
+# Longest wait for the connection or the next streamed chunk. NVIDIA can queue a request for minutes.
+timeout_s = 1800.0
 cooldown_s = 20.0
 max_wait_s = 45.0
 network_cooldown_s = 2.0
 server_error_cooldown_s = 5.0
 min_interval_s = 2.0
 stream = true
+
+[providers.evren]
+kind = "openai_compat"
+base_url = "https://evren-llmapi.ssyz.org.tr/v1"
+keys_env = ["EVREN_API_KEY"]
+timeout_s = 300.0
+cooldown_s = 60.0
+max_wait_s = 90.0
+network_cooldown_s = 2.0
+server_error_cooldown_s = 5.0
+min_interval_s = 0.0
+stream = true
+attempts = 6
 
 [providers.hpc]
 kind = "openai_compat"
@@ -38,18 +52,21 @@ network_cooldown_s = 2.0
 server_error_cooldown_s = 5.0
 min_interval_s = 0.0
 
+# Gemma 4 31B on EvrenLLM, since Gemma 4 26B on Google AI Studio failed long runs with 503
+# "high demand" streaks. It always thinks, about 1.4k to 2.4k tokens on the tu93 test prompts.
+# Evren rejects reasoning_effort (HTTP 400) and ignores the other thinking settings.
 [[models.gemma]]
-provider = "gemini"
-model = "gemma-4-26b-a4b-it"
-# Default thinking runs past maxOutputTokens on game prompts; "minimal" is the only level the API accepts.
-thinking_level = "minimal"
+provider = "evren"
+model = "gemma-4-31b"
+max_tokens = 16384
 
 [[models.minimax]]
 provider = "nvidia"
 model = "minimaxai/minimax-m3.1-flash"
-# Medium effort ran past 4096 tokens on 8 of 10 ar25 steps; low stays short and still plans.
+# Thinking is off. On tu93 prompts every effort from minimal to medium kept thinking until the
+# 16k or 32k limit on nearly every step and returned no text, while "none" planned every step.
 max_tokens = 8192
-extra_body = { reasoning_effort = "low" }
+extra_body = { reasoning_effort = "none" }
 
 [[models.qwen]]
 provider = "hpc"

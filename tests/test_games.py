@@ -64,6 +64,7 @@ class GamesTests(unittest.TestCase):
         self.assertEqual(obs0.level, 0)
         self.assertEqual(obs0.win_levels, 2)
         self.assertEqual(obs0.available_actions, ["ACTION1", "ACTION6"])
+        self.assertIsNone(obs0.ui_mask)
         self.assertEqual(games.baseline_for_level(0), 10)
         self.assertIsNone(games.baseline_for_level(9))
 

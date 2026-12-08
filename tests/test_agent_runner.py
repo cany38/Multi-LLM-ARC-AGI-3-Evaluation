@@ -35,6 +35,7 @@ class _GridEnv:
         self.level_index = 0
         self.current_level = self
         self.camera = self
+        self._interfaces = []
 
     def get_sprites(self):
         return None

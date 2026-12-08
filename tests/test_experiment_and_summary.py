@@ -46,7 +46,7 @@ class _FakeEnv:
     def __init__(self, game_id: str) -> None:
         self.info = SimpleNamespace(game_id=game_id, baseline_actions=[3, 3, 3])
         self.action_space: list[object] = []
-        self._game = SimpleNamespace(level_index=0)
+        self._game = SimpleNamespace(level_index=0, camera=SimpleNamespace(_interfaces=[]))
         self._step = 0
 
     def reset(self) -> _FakeObs:

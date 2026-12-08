@@ -102,7 +102,7 @@ def _read_sse_chat_completion(resp: Any) -> dict[str, Any]:
     finish_reason = "unknown"
     usage: dict[str, Any] = {}
     try:
-        for raw_line in resp.iter_lines(decode_unicode=True):
+        for raw_line in resp.iter_lines():
             if not raw_line:
                 continue
             line = raw_line.decode("utf-8") if isinstance(raw_line, bytes) else str(raw_line)
@@ -756,7 +756,7 @@ def gemma_oracle_from_env(
     config_path: Path | str = "configs/models.toml",
     gemini_model: str | None = None,
 ) -> Oracle:
-    """Build the Gemma 4 26B oracle from configs/models.toml and .env."""
+    """Build the gemma profile's oracle from configs/models.toml and .env."""
     oracle = oracle_from_config("gemma", config_path=config_path, env_path=env_path)
     if gemini_model and isinstance(oracle, GeminiOracle):
         oracle.model = gemini_model.removeprefix("models/")

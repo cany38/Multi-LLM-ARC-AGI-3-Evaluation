@@ -16,15 +16,15 @@ from bsp3.oracle import MockOracle, OpenAICompatOracle, OracleError, oracle_from
 class ConfigAndPromptsTests(unittest.TestCase):
     def test_loads_model_and_experiment_configs(self) -> None:
         models = load_models_config()
-        self.assertIn("gemini", models["providers"])
         self.assertNotIn("openrouter", models["providers"])
         self.assertIn("nvidia", models["providers"])
+        self.assertIn("evren", models["providers"])
         self.assertIn("hpc", models["providers"])
         self.assertEqual(
-            [entry["model"] for entry in models["models"]["gemma"]], ["gemma-4-26b-a4b-it"]
+            [(e["provider"], e["model"]) for e in models["models"]["gemma"]], [("evren", "gemma-4-31b")]
         )
         self.assertEqual(
-            models["models"]["minimax"][0]["extra_body"]["reasoning_effort"], "low"
+            models["models"]["minimax"][0]["extra_body"]["reasoning_effort"], "none"
         )
         self.assertEqual(set(models["models"]), {"gemma", "minimax", "qwen", "mock"})
 
@@ -76,9 +76,9 @@ class ConfigAndPromptsTests(unittest.TestCase):
             with patch.dict(os.environ, {"NVIDIA_API_KEY": "nv-key"}, clear=True):
                 minimax = oracle_from_config("minimax", env_path="missing.env")
                 self.assertIsInstance(minimax, OpenAICompatOracle)
-                self.assertEqual(minimax._extra_body, {"reasoning_effort": "low"})
+                self.assertEqual(minimax._extra_body, {"reasoning_effort": "none"})
                 self.assertEqual(minimax._max_tokens, 8192)
-                self.assertEqual(minimax._timeout_s, 300.0)
+                self.assertEqual(minimax._timeout_s, 1800.0)
 
             with self.assertRaises(OracleError):
                 oracle_from_config("does_not_exist", env_path="missing.env")

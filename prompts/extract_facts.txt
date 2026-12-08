@@ -1,6 +1,7 @@
 Extract general rules learned from this ARC-AGI-3 game run.
 Focus on object types, movement rules, interactions, and level completion conditions.
 Do not include coordinates, exact action sequences, or level-specific walkthroughs.
+Changes counted in "ui_changed_pixels" come from the game's own display, such as a move counter. Do not describe that display as the goal.
 
 Game: {game_id} | Level: {level} | Outcome: {outcome} | Steps: {steps_count}
 Trajectory:

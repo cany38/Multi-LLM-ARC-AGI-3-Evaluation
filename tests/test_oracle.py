@@ -36,7 +36,10 @@ class _FakeResponse:
         return self._data
 
     def iter_lines(self, decode_unicode: bool = False):
-        return iter(self._lines)
+        # like requests on a text/event-stream reply with no charset
+        for line in self._lines:
+            raw = line.encode("utf-8")
+            yield raw.decode("latin-1") if decode_unicode else raw
 
     def close(self) -> None:
         self.closed = True
@@ -316,17 +319,18 @@ class OracleTests(unittest.TestCase):
 
     def test_gemma_oracle_from_env(self) -> None:
         with patch("bsp3.oracle.load_dotenv"):
-            with patch.dict(os.environ, {"GEMINI_API_KEYS": "g1,g2,g3"}, clear=True):
+            with patch.dict(os.environ, {"EVREN_API_KEY": "e1"}, clear=True):
                 oracle = gemma_oracle_from_env(env_path="missing.env")
-                self.assertIsInstance(oracle, GeminiOracle)
-                self.assertEqual(oracle.model, "gemma-4-26b-a4b-it")
-                _, _, body = oracle._build_request("g1", "hi", None, 0.0, 4096)
-                self.assertEqual(body["generationConfig"]["thinkingConfig"], {"thinkingLevel": "minimal"})
+                self.assertIsInstance(oracle, OpenAICompatOracle)
+                self.assertEqual(oracle.model, "gemma-4-31b")
+                self.assertEqual(oracle._max_tokens, 16384)
+                url, _, body = oracle._build_request("e1", "hi", None, 0.0, 4096)
+                self.assertTrue(url.startswith("https://evren-llmapi.ssyz.org.tr/v1"))
+                self.assertTrue(body["stream"])
 
-            with patch.dict(os.environ, {"GEMINI_API_KEY": "g1"}, clear=True):
-                oracle = gemma_oracle_from_env(env_path="missing.env", gemini_model="models/other")
-                self.assertIsInstance(oracle, GeminiOracle)
-                self.assertEqual(oracle.model, "other")
+            with patch.dict(os.environ, {"GEMINI_API_KEYS": "g1"}, clear=True):
+                with self.assertRaises(OracleError):
+                    gemma_oracle_from_env(env_path="missing.env")
 
             with patch.dict(os.environ, {}, clear=True):
                 with self.assertRaises(OracleError):
@@ -375,7 +379,7 @@ class OracleTests(unittest.TestCase):
 
     def test_openai_compat_streaming_and_reasoning_effort(self) -> None:
         sse_lines = [
-            'data: {"model": "minimaxai/minimax-m3.1-flash", "choices": [{"delta": {"reasoning_content": "think "}, "finish_reason": null}]}',
+            'data: {"model": "minimaxai/minimax-m3.1-flash", "choices": [{"delta": {"reasoning_content": "think \u2014 "}, "finish_reason": null}]}',
             'data: {"choices": [{"delta": {"reasoning_content": "step", "content": "ACTION"}, "finish_reason": null}]}',
             'data: {"choices": [{"delta": {"content": "4"}, "finish_reason": "stop"}]}',
             'data: {"choices": [], "usage": {"prompt_tokens": 10, "completion_tokens": 6, "total_tokens": 16, "completion_tokens_details": {"reasoning_tokens": 4}}}',
@@ -396,7 +400,7 @@ class OracleTests(unittest.TestCase):
         resp = oracle.query("move", max_tokens=1024)
         self.assertTrue(fake_resp.closed)
         self.assertEqual(resp.text, "ACTION4")
-        self.assertEqual(resp.reasoning, "think step")
+        self.assertEqual(resp.reasoning, "think \u2014 step")
         self.assertEqual(resp.usage.thoughts_tokens, 4)
         self.assertEqual(resp.usage.total_tokens, 16)
         self.assertEqual(session.calls[0]["json"]["max_tokens"], 16384)

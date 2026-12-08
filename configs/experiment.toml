@@ -9,6 +9,8 @@ max_tokens = 4096
 [grounding]
 connectivity = 4
 max_objects = 64
+# Larger UI layers are treated as board: bp35 and lf52 draw the whole board there.
+max_ui_pixels = 256
 
 [knowledge]
 temperature = 0.0

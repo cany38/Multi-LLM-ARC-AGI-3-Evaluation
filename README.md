@@ -29,11 +29,13 @@ The full trajectory is a control: without it, an improvement could just mean a l
 
 A grounding step turns each game frame into symbols (objects, positions, what changed) and passes them on as JSON. A language model reads that state and picks the next action. The agent only talks to an oracle interface, so any other subsymbolic model could take its place.
 
+Most games draw a move counter or a status bar on top of the board, and it changes on every action. Grounding reads that layer from the game engine and reports it apart from the board. Otherwise a move that hits a wall would still look like it changed something. This needs the offline games, and every model and condition gets the same input.
+
 Knowledge that moves between agents stays symbolic. Before a fact enters the ontology, a judge checks it against what the agent actually observed, and flags notes that give away a solution.
 
 ## Models
 
-Three models run the experiment: MiniMax M3.1 Flash, Gemma 4 26B and Qwen 3.5 9B, the small one. MiniMax uses NVIDIA's free endpoint, Gemma uses Google AI Studio and rotates between several API keys, and Qwen runs on the university's HPC cluster over an SSH tunnel. A chain never mixes models. Its agents play and write their notes with the chain's model, and the judge runs on MiniMax by default.
+Three models run the experiment: MiniMax M3.1 Flash, Gemma 4 31B and Qwen 3.5 9B, the small one. MiniMax uses NVIDIA's free endpoint with thinking turned off, Gemma runs on EvrenLLM, and Qwen runs on the university's HPC cluster over an SSH tunnel. A chain never mixes models. Its agents play and write their notes with the chain's model, and the judge runs on MiniMax by default.
 
 ## Setup
 

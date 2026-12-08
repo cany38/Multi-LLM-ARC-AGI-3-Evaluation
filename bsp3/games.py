@@ -1,3 +1,4 @@
+import copy
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,8 @@ class GameObservation:
     win_levels: int
     state: str
     available_actions: list[str]
+    # pixels the game's UI layer (move counter, status bar) has drawn since reset
+    ui_mask: np.ndarray | None = None
 
 
 def _action_names(env: Any, obs: Any) -> list[str]:
@@ -61,6 +64,7 @@ class Games:
         self._env: Any = None
         self._game_id: str = ""
         self._start_level: int = 0
+        self._ui_mask: np.ndarray | None = None
 
     def list_games(self) -> list[str]:
         return [info.game_id for info in self._arcade.get_environments()]
@@ -95,6 +99,7 @@ class Games:
         else:
             frames = [np.array(f, dtype=np.int8) for f in obs.frame]
 
+        self._ui_mask = self._ui_layer(frames[-1].shape)
         return GameObservation(
             game_id=game_id,
             level=self._current_level(obs),
@@ -104,6 +109,7 @@ class Games:
             win_levels=int(obs.win_levels),
             state=obs.state.name if hasattr(obs.state, "name") else str(obs.state),
             available_actions=_action_names(env, obs),
+            ui_mask=self._ui_mask,
         )
 
     def step(
@@ -122,6 +128,11 @@ class Games:
             raise GameError(f"Empty observation after {act.name} in {self._game_id!r}")
 
         frames = [np.array(f, dtype=np.int8) for f in obs.frame]
+        ui_mask = self._ui_layer(frames[-1].shape)
+        if ui_mask is not None and self._ui_mask is not None:
+            # a shrinking counter uncovers pixels; keep them out of the board
+            ui_mask |= self._ui_mask
+        self._ui_mask = ui_mask
         return GameObservation(
             game_id=self._game_id,
             level=self._current_level(obs),
@@ -131,6 +142,7 @@ class Games:
             win_levels=int(obs.win_levels),
             state=obs.state.name if hasattr(obs.state, "name") else str(obs.state),
             available_actions=_action_names(self._env, obs),
+            ui_mask=ui_mask,
         )
 
     def baseline_for_level(self, level: int) -> int | None:
@@ -141,6 +153,17 @@ class Games:
         if 0 <= level < len(baselines):
             return int(baselines[level])
         return None
+
+    def _ui_layer(self, shape: tuple[int, ...]) -> np.ndarray | None:
+        game = getattr(self._env, "_game", None)
+        if game is None:
+            return None
+        layer = np.full(shape, -1, dtype=np.int8)
+        # Camera has no public getter for its interfaces. Some games pop animation
+        # frames inside render_interface, so draw from a copy.
+        for interface in copy.deepcopy(game.camera._interfaces):
+            layer = interface.render_interface(layer)
+        return layer >= 0
 
     def _current_level(self, obs: Any) -> int:
         game = getattr(self._env, "_game", None)
