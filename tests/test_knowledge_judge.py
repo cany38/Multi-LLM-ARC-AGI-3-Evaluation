@@ -106,6 +106,11 @@ arc:usesAction a owl:ObjectProperty ."""
 
         kept = judge.filter_facts([f1, f2], traj)
         self.assertEqual(kept, [f1])
+        self.assertTrue(
+            oracle.calls[0]["prompt"].endswith(
+                "\n\nChoose one option and reply with its exact text only:\n1. YES\n2. NO"
+            )
+        )
 
         self.assertTrue(judge.check_leak("Press ACTION1 3 times then click x=10 y=20."))
         self.assertFalse(judge.check_leak("Collect matching keys before touching locks."))

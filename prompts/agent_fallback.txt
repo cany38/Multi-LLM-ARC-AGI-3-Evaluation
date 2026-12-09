@@ -1,0 +1,3 @@
+Pick one action for step {step}:
+
+Choose one option and reply with its exact text only:

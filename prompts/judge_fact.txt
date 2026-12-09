@@ -6,3 +6,5 @@ Candidate fact:
 
 Observed trajectory:
 {trajectory_json}
+
+Choose one option and reply with its exact text only:

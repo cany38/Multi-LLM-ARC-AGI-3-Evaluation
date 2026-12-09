@@ -63,6 +63,9 @@ configs/
 prompts/
   agent_system.txt      JSON planning contract
   agent_step.txt        Per-step observation and transferred-knowledge template
+  agent_fallback.txt    Single action question used when the plan JSON is unusable
+  knowledge_none.txt    Knowledge section when nothing is transferred
+  knowledge_section.txt Knowledge section that wraps the transferred knowledge
   extract_facts.txt     Structured rule extraction from trajectory JSON
   notes_from_facts.txt  Free-text summary generation
   owl_from_facts.txt    OWL/Turtle ontology generation using arc:, owl:, rdf:, rdfs:

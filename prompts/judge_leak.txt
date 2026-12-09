@@ -3,3 +3,5 @@ Reply YES if it leaks a solution, or NO if it stays general.
 
 Knowledge text:
 {text}
+
+Choose one option and reply with its exact text only:

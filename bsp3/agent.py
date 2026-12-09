@@ -77,10 +77,15 @@ def _parse_plan(
     return plan, reason
 
 
-def _knowledge_block(condition: str, knowledge: str) -> str:
+def _knowledge_block(condition: str, knowledge: str, prompts_dir: Path | str) -> str:
     if not knowledge or condition == "nothing":
-        return "Transferred knowledge: none."
-    return f"Transferred knowledge ({condition}):\n{knowledge}"
+        return load_prompt("knowledge_none", prompts_dir=prompts_dir)
+    return render_prompt(
+        "knowledge_section",
+        prompts_dir=prompts_dir,
+        condition=condition,
+        knowledge=knowledge,
+    )
 
 
 def _prompt_json(value: Any) -> str:
@@ -171,7 +176,7 @@ class Agent:
             level=level,
             budget_remaining=budget_remaining,
             actions=", ".join(obs.available_actions),
-            knowledge_section=_knowledge_block(condition, knowledge),
+            knowledge_section=_knowledge_block(condition, knowledge, self._prompts_dir),
             recent_history=_prompt_json(recent),
             # the latest diff is already the last history entry
             state_json=_prompt_json({k: v for k, v in state.items() if k != "diff"}),
@@ -206,7 +211,11 @@ class Agent:
                 )
             try:
                 fallback_action = self._oracle.choose(
-                    f"Pick one action for step {len(trajectory) + 1}:",
+                    render_prompt(
+                        "agent_fallback",
+                        prompts_dir=self._prompts_dir,
+                        step=len(trajectory) + 1,
+                    ),
                     obs.available_actions,
                     temperature=self.temperature,
                     max_tokens=self.max_tokens,

@@ -196,13 +196,11 @@ class Oracle(ABC):
         if not options:
             raise ValueError("options must not be empty")
         numbered = "\n".join(f"{i}. {opt}" for i, opt in enumerate(options, 1))
-        full_prompt = (
-            f"{prompt}\n\n"
-            "Choose one option and reply with its exact text only:\n"
-            f"{numbered}"
-        )
         response = self.query(
-            full_prompt, system=system, temperature=temperature, max_tokens=max_tokens
+            f"{prompt}\n{numbered}",
+            system=system,
+            temperature=temperature,
+            max_tokens=max_tokens,
         )
         self.last_response = response
         return _match_option(response.text, options)

@@ -391,6 +391,12 @@ class ExperimentAndSummaryTests(unittest.TestCase):
         result = Agent(oracle=oracle).play(Games(arcade=_FakeArcade()), "gameA-1", budget=1)
         self.assertEqual(result.actions_taken, 1)
         self.assertEqual(result.trajectory[0]["action"], "ACTION1")
+        self.assertEqual(
+            oracle.calls[1]["prompt"],
+            "Pick one action for step 1:\n\n"
+            "Choose one option and reply with its exact text only:\n"
+            "1. ACTION1\n2. ACTION2",
+        )
 
 
 if __name__ == "__main__":
