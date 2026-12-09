@@ -2,7 +2,7 @@
 
 Goal: Qwen 3.5 9B runs on a GPU node of the uni HPC and answers like an OpenAI API. Can uses it from his laptop through an SSH tunnel. The game loop stays on the laptop, so the HPC only serves the model.
 
-Things in `<angle brackets>` depend on our HPC account. The HPC documentation has the exact names.
+Things in `<angle brackets>` depend on the account or the running job.
 
 ## 1. Environment and model
 
@@ -13,10 +13,10 @@ python -m venv ~/qwen-env
 source ~/qwen-env/bin/activate
 pip install vllm
 
-hf download Qwen/Qwen3.5-9B --local-dir <models dir>/Qwen3.5-9B
+hf download Qwen/Qwen3.5-9B --local-dir "$SCRATCH/arc-agi-qwen/Qwen3.5-9B"
 ```
 
-Older versions of the Hugging Face tools use `huggingface-cli download` instead of `hf download`. Put the model in a project or scratch folder, since it is about 20 GB.
+Older versions of the Hugging Face tools use `huggingface-cli download` instead of `hf download`. The model is about 20 GB, which is why it goes under `$SCRATCH`.
 
 Create a key so that other users of the cluster cannot use our server:
 
@@ -32,17 +32,18 @@ Save as `qwen_server.sh`:
 ```bash
 #!/bin/bash
 #SBATCH --job-name=qwen-server
-#SBATCH --partition=<gpu partition>
+#SBATCH --partition=l40s
+#SBATCH --qos=besteffort
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
-#SBATCH --time=<longest allowed>
+#SBATCH --time=2-00:00:00
 #SBATCH --output=qwen-%j.log
 
 source ~/qwen-env/bin/activate
 echo "Node: $(hostname)"
 
-vllm serve <models dir>/Qwen3.5-9B \
+vllm serve "$SCRATCH/arc-agi-qwen/Qwen3.5-9B" \
   --served-model-name qwen3.5-9b \
   --host 0.0.0.0 --port 8000 \
   --api-key "$(cat ~/.qwen_key)" \
@@ -51,9 +52,11 @@ vllm serve <models dir>/Qwen3.5-9B \
 
 Start it with `sbatch qwen_server.sh`. The node name is at the top of `qwen-<job id>.log`, and the server is ready when the log says it is listening on port 8000.
 
-GPU memory: the model needs roughly 20 GB in its normal precision. On a 16 GB GPU, use a quantized version of Qwen 3.5 9B instead. If the cluster only has old GPUs (for example V100), recent vLLM may not run on them. In that case stop and tell Can, and we switch to Ollama or llama.cpp.
+The default `gpu` partition gives a V100 (32 GB), and vLLM fails there with "no kernel image is available for execution on the device". The `l40s` partition works. Under the `students` account it needs `--qos=besteffort`, which allows jobs of up to 2 days.
 
-If memory allows, raise `--max-model-len` (65536 or more is useful for us).
+A `besteffort` job can be stopped and put back in the queue when a job with higher priority needs the GPU. When it starts again it may run on another node, so look up the new node name in the log and open the tunnel again.
+
+The L40S has 48 GB, so a longer `--max-model-len` such as 65536 should fit. Nobody has tried it yet.
 
 ## 3. Test
 
@@ -84,10 +87,8 @@ While this runs, the model is at `http://localhost:8000/v1` on the laptop. The s
 
 ## What to send back
 
-- the final `qwen_server.sh`
 - the exact tunnel command, with the real login host and port
 - the key from `~/.qwen_key` (send it privately, not in the repo or a group chat)
-- GPU type, maximum job time, and how long the model takes to load
-- whether switching thinking off works
-
-Target date: 27 November, when the pilot runs start.
+- how long the model takes to load
+- whether both test requests in step 3 answer, and whether the second one skips the reasoning
+- whether the `students` account has a QOS on `l40s` that can't be preempted, even with a shorter time limit
